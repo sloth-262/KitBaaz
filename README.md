@@ -77,6 +77,13 @@ forgotten once recorded, after 2 hours with nothing paid, or after 24 hours if s
 Files: `src/lib/payment-attempts.ts`, `src/lib/payment-sweep.ts`. Runs show in the Worker's logs as
 "Payment safety net". To run it locally: open `http://localhost:4321/cdn-cgi/handler/scheduled`.
 
+### Policy pages
+
+`/about/`, `/terms/`, `/refund/` and `/privacy/` (Bangla). Payment gateways and customers expect
+them. The refund numbers, business address and trade licence are in `src/data/policy.ts`. Until
+Shakil confirms the wording, `policy.confirmed` is `false`: the pages show a "draft" notice, are
+kept out of Google, and are not linked from the footer. Set it to `true` and deploy once he agrees.
+
 ## Rules
 
 - Placeholder images only. No ACEBOTT images, videos or slides until Shakil confirms written permission.

@@ -1,11 +1,19 @@
 ---
 import { site } from '../data/site';
+import { policy, policyPages } from '../data/policy';
 const year = new Date().getFullYear();
 ---
 
 <footer class="site-footer">
   <div class="container">
     <p><strong>{site.name}</strong> · {site.tagline}</p>
+    {
+      policy.confirmed && (
+        <nav class="site-footer__links" aria-label="নীতিমালা">
+          {policyPages.map((p) => <a href={p.href}>{p.label}</a>)}
+        </nav>
+      )
+    }
     <p class="site-footer__note">
       ওয়েবসাইটের ছবিগুলো প্রতীকী। আসল কিটের ছবি শীঘ্রই যোগ করা হবে।
     </p>
@@ -19,6 +27,15 @@ const year = new Date().getFullYear();
     color: #e6eeec;
     padding: 32px 0 40px;
     font-size: 0.95rem;
+  }
+  .site-footer__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-bottom: 0.8em;
+  }
+  .site-footer__links a {
+    color: #e6eeec;
   }
   .site-footer__note {
     color: #a9bab7;
