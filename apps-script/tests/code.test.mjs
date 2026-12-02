@@ -775,3 +775,83 @@ test('online: risky, short or late payments are saved but left for Shakil to che
   assert.match(env.cell(2, 'notes'), /টাকা ফেরত/);
   assert.equal(paid(env, { orderId, tranId: 'x', amount: 1 }).error, 'bad_payment');
 });
+
+/* ---------------- daily summary ---------------- */
+
+const DAY = 24 * 60 * 60 * 1000;
+const dhakaDay = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
+
+// Adds an order and sets its row to the given status, as if it had been there `days` days.
+function orderAt(env, n, status, days, extra = {}) {
+  post(env, { secret: env.secret, order: order({ phone: `017100000${String(n).padStart(2, '0')}` }) });
+  const row = env.orders.getLastRow();
+  const then = new Date(Date.now() - days * DAY);
+  env.orders.set(row, env.cols.status, status);
+  env.orders.set(row, env.cols.date, then);
+  env.orders.set(row, env.cols.history, `${dhakaDay(then)} ${status}`);
+  for (const [key, value] of Object.entries(extra)) env.orders.set(row, env.cols[key], value);
+  return env.cell(row, 'id');
+}
+
+test('daily summary lists what is waiting, by kind, with the oldest days', () => {
+  const env = setUp();
+  const claim = orderAt(env, 1, 'Pre-order', 0, { trxId: 'BKX12345', claimedAt: new Date() });
+  const unpaid = orderAt(env, 2, 'Pre-order', 3);
+  const toOrder = orderAt(env, 3, 'Advance received', 1, { advancePaid: 4500 });
+  const noShip = orderAt(env, 4, 'Ordered from supplier', 4);
+  const slow = orderAt(env, 5, 'Out for delivery', 5, { courier: 'Steadfast', courierId: 'SF123' });
+  const review = orderAt(env, 6, 'Delivered', 4);
+  const customs = orderAt(env, 7, 'Customs', 2);
+  const quiet = [
+    orderAt(env, 8, 'In transit', 1),
+    orderAt(env, 9, 'Pre-order', 1), // unpaid, but only 1 day
+    orderAt(env, 10, 'Ordered from supplier', 4, { shipTracking: 'LP00123' }),
+    orderAt(env, 11, 'Delivered', 1),
+    orderAt(env, 12, 'Review asked', 10),
+  ];
+
+  const s = env.ctx.dailySummary_(new Date());
+  assert.equal(s.count, 7);
+  const section = (head) => s.body.split('\n\n').find((part) => part.startsWith(head)) ?? '';
+  assert.match(section('💰'), new RegExp(`${claim}.*TrxID BKX12345`));
+  assert.match(section('📞'), new RegExp(`${unpaid}.*01710-000002.*[(]৩ দিন[)]`));
+  assert.match(section('🛒'), new RegExp(`${toOrder}.*স্মার্ট হোম কিট [(]QE001[)] × ২টি [(]১ দিন[)]`));
+  assert.match(section('🛒'), /মোট:\n  স্মার্ট হোম কিট \(QE001\): ২টি/);
+  assert.match(section('📦'), new RegExp(noShip));
+  assert.match(section('🚚'), new RegExp(`${slow}.*: Steadfast SF123 [(]৫ দিন[)]`));
+  assert.match(section('⭐'), new RegExp(review));
+  assert.match(section('🛃'), new RegExp(customs));
+  for (const id of quiet) assert.doesNotMatch(s.body, new RegExp(id));
+  assert.match(s.body, /গতকাল: নতুন অর্ডার .টি, অগ্রিম নিশ্চিত ৳ ৪,৫০০/);
+  assert.match(s.subject, /^KitBaaz আজকের কাজ: পেমেন্ট যাচাই ১, কিট অর্ডার ১/);
+});
+
+test('daily summary is sent only when something is waiting; "send now" always sends', () => {
+  const env = setUp();
+  orderAt(env, 1, 'In transit', 1);
+  env.mails.length = 0;
+  env.ctx.sendDailySummary();
+  assert.equal(env.mails.length, 0);
+  env.ctx.sendDailySummaryNow();
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /আজ কোনো কাজ বাকি নেই/);
+
+  orderAt(env, 2, 'Advance received', 0);
+  env.mails.length = 0;
+  env.ctx.sendDailySummary();
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].body, /ACEBOTT থেকে অর্ডার করুন \(১\)/);
+});
+
+test('daily summary trigger: on at the Settings hour, once; off removes it', () => {
+  const env = setUp();
+  const settings = env.ss.getSheetByName('Settings');
+  const row = settings.data.findIndex((r) => r[0] === 'Daily summary hour') + 1;
+  settings.set(row, 2, '8');
+  env.ctx.turnOnDailySummary();
+  env.ctx.turnOnDailySummary(); // turning on again does not add a second one
+  assert.equal(env.triggers.length, 1);
+  assert.deepEqual({ ...env.triggers[0], getHandlerFunction: undefined }, { fn: 'sendDailySummary', hour: 8, everyDays: 1, tz: 'Asia/Dhaka', getHandlerFunction: undefined });
+  env.ctx.turnOffDailySummary();
+  assert.equal(env.triggers.length, 0);
+});

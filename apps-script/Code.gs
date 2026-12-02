@@ -4,6 +4,7 @@
  * - doPost: receives orders from the website (/api/order) and adds a row.
  * - onEdit: when Status or Advance paid changes, refreshes the customer message draft.
  * - KitBaaz menu: set up the sheet, send a test order, show the website secret.
+ * - Daily summary email (time trigger): what is waiting for Shakil each day.
  *
  * Source of truth is the KitBaaz repo (apps-script/Code.gs). Paste changes from there.
  */
@@ -126,6 +127,7 @@ const SETTINGS = [
   ['Website address', 'https://kitbaaz.kitbaaz.workers.dev', 'Used for tracking links in customer messages. Change it when the domain is ready.'],
   ['Default courier', 'Steadfast', 'KitBaaz > Book courier uses this when a row has no Courier: Steadfast, Pathao or RedX'],
   ['Parcel weight (kg)', '1', 'Weight of one kit box with packing, sent to the courier'],
+  ['Daily summary hour', '9', 'Hour (0-23, Dhaka time) of the daily summary email. Turn it on in KitBaaz > Turn on daily summary email.'],
 ];
 
 const SHEETS = { orders: 'Orders', summary: 'Summary', settings: 'Settings', prices: 'Prices' };
@@ -1019,6 +1021,10 @@ function onOpen() {
     .addItem('Check prices', 'checkPrices')
     .addItem('Book courier for selected rows', 'bookCourier')
     .addSeparator()
+    .addItem('Send daily summary now', 'sendDailySummaryNow')
+    .addItem('Turn on daily summary email', 'turnOnDailySummary')
+    .addItem('Turn off daily summary email', 'turnOffDailySummary')
+    .addSeparator()
     .addItem('Show website secret', 'showWebhookSecret')
     .addToUi();
 }
@@ -1288,6 +1294,181 @@ function crc16_(text) {
     for (let k = 0; k < 8; k++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
   return ('000' + crc.toString(16).toUpperCase()).slice(-4);
+}
+
+/* ------------------------------------------------------------------ */
+/* Daily summary email (KitBaaz > Turn on daily summary email)        */
+/* Once a day: what is waiting for Shakil, oldest first. Sent only    */
+/* when something needs doing.                                        */
+/* ------------------------------------------------------------------ */
+
+const SUMMARY_HANDLER = 'sendDailySummary';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Run by the daily trigger.
+function sendDailySummary() {
+  const summary = dailySummary_(new Date());
+  if (summary.count) deliverSummary_(summary);
+}
+
+// Menu: send it now, even when there is nothing to do, to see what it looks like.
+function sendDailySummaryNow() {
+  const summary = dailySummary_(new Date());
+  deliverSummary_(summary);
+  alert_(`Daily summary sent (${summary.count} things to do).`);
+}
+
+function turnOnDailySummary() {
+  removeSummaryTriggers_();
+  const hour = summaryHour_(readSettings_());
+  ScriptApp.newTrigger(SUMMARY_HANDLER).timeBased().atHour(hour).everyDays(1).inTimezone(TZ).create();
+  alert_(
+    `Daily summary email is on: every day at about ${hour}:00 (Dhaka time), to the Alert email in Settings.\n\n` +
+      'It is sent only on days when something needs doing. Change the hour in Settings, then turn it on again.',
+  );
+}
+
+function turnOffDailySummary() {
+  const n = removeSummaryTriggers_();
+  alert_(n ? 'Daily summary email is off.' : 'Daily summary email was not on.');
+}
+
+function removeSummaryTriggers_() {
+  const mine = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === SUMMARY_HANDLER);
+  mine.forEach((t) => ScriptApp.deleteTrigger(t));
+  return mine.length;
+}
+
+function summaryHour_(s) {
+  const h = Number(s['Daily summary hour']);
+  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 9;
+}
+
+// When the row's current status started: its last line in Status history,
+// else the order date.
+function statusSince_(get) {
+  const status = String(get('status'));
+  const lines = String(get('history') || '').split('\n').reverse();
+  for (const line of lines) {
+    if (line.slice(11).trim() === status) {
+      const d = parseDay_(line.slice(0, 10));
+      if (d) return d;
+    }
+  }
+  return isDate_(get('date')) ? get('date') : null;
+}
+
+// Calendar days between two moments in Dhaka (yesterday = 1, whatever the hour).
+function daysBetween_(from, to) {
+  const noon = (d) => parseDay_(dayText_(d)).getTime();
+  return Math.max(0, Math.round((noon(to) - noon(from)) / DAY_MS));
+}
+
+// { subject, body, telegram, count }. count = things waiting for Shakil.
+function dailySummary_(now) {
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const last = sheet.getLastRow();
+  const rows = last < 2 ? [] : sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  const yesterday = dayText_(new Date(now.getTime() - DAY_MS));
+
+  const checks = [];
+  const toOrder = [];
+  const kitTotals = {};
+  const noShipping = [];
+  const customs = [];
+  const slowDelivery = [];
+  const reviews = [];
+  const unpaid = [];
+  let newOrders = 0;
+  let advanceIn = 0;
+
+  rows.forEach((values, i) => {
+    const get = (key) => values[cols[key] - 1];
+    const id = str_(get('id'));
+    if (!id) return;
+    const status = String(get('status'));
+    const since = statusSince_(get);
+    const days = since ? daysBetween_(since, now) : 0;
+    const age = days ? ` (${bn_(days)} দিন)` : ' (আজ)';
+    const who = `${id} ${str_(get('customer'))}`;
+    const kit = `${str_(get('kit'))} × ${bn_(Number(get('quantity')) || 1)}টি`;
+    const notes = String(get('notes') || '');
+    const claimed = get('claimedAt');
+    const recentClaim = isDate_(claimed) && now.getTime() - claimed.getTime() < 3 * DAY_MS;
+
+    if (isDate_(get('date')) && dayText_(get('date')) === yesterday) newOrders++;
+    if (String(get('history') || '').split('\n').indexOf(`${yesterday} Advance received`) >= 0) {
+      advanceIn += Number(get('advancePaid')) || 0;
+    }
+
+    if (status === 'Pre-order' && str_(get('trxId'))) {
+      checks.push(`• ${who}: ${get('payment')}, TrxID ${get('trxId')}, অগ্রিম ${tk_(get('advanceDue'))}${age}`);
+    } else if (status !== 'Pre-order' && recentClaim && notes.indexOf('যাচাই করুন') >= 0) {
+      checks.push(`• ${who}: অনলাইন পেমেন্ট, Notes দেখুন (${status})`);
+    } else if (status === 'Pre-order' && days >= 2) {
+      unpaid.push(`• ${who}, ${phoneText_(get('phone'))}: অগ্রিম ${tk_(get('advanceDue'))} আসেনি${age}`);
+    }
+
+    if (status === 'Advance received') {
+      toOrder.push(`• ${who}: ${kit}${age}`);
+      const name = str_(get('kit'));
+      kitTotals[name] = (kitTotals[name] || 0) + (Number(get('quantity')) || 1);
+    }
+    if (status === 'Ordered from supplier' && !str_(get('shipTracking')) && days >= 3) {
+      noShipping.push(`• ${who}${str_(get('supplierOrder')) ? `, ACEBOTT ${get('supplierOrder')}` : ''}${age}`);
+    }
+    if (status === 'Customs') customs.push(`• ${who}: ${kit}${age}`);
+    if (status === 'Out for delivery' && days >= 4) {
+      slowDelivery.push(`• ${who}: ${str_(get('courier')) || 'কুরিয়ার'} ${str_(get('courierId'))}${age}`);
+    }
+    if (status === 'Delivered' && days >= 3) reviews.push(`• ${who}${age}`);
+  });
+
+  const totals = Object.keys(kitTotals).map((k) => `  ${k}: ${bn_(kitTotals[k])}টি`);
+  const sections = [
+    ['💰 পেমেন্ট যাচাই করুন', checks, 'অ্যাপ বা SSLCommerz প্যানেলে মিলিয়ে Status দিন "Advance received"।', 'পেমেন্ট যাচাই'],
+    [
+      '🛒 ACEBOTT থেকে অর্ডার করুন',
+      toOrder,
+      `মোট:\n${totals.join('\n')}\nঅর্ডারের পর ACEBOTT order no. লিখে Status দিন "Ordered from supplier"।`,
+      'কিট অর্ডার',
+    ],
+    ['📦 শিপিং ট্র্যাকিং নম্বর লিখুন', noShipping, 'ACEBOTT পাঠালে Shipping tracking no. লিখে Status দিন "In transit"।', 'ট্র্যাকিং নম্বর'],
+    ['🛃 কাস্টমসে আছে', customs, 'ছাড় পেলে সারি বেছে KitBaaz > Book courier চালান।', 'কাস্টমসে'],
+    ['🚚 অনেক দিন ধরে কুরিয়ারে', slowDelivery, 'কুরিয়ারের সাথে কথা বলুন; পৌঁছালে Status দিন "Delivered"।', 'কুরিয়ারে দেরি'],
+    ['📞 অগ্রিম আসেনি', unpaid, 'গ্রাহককে মনে করিয়ে দিন, অথবা Status দিন "Cancelled"।', 'অগ্রিম বাকি'],
+    ['⭐ রিভিউ চাওয়ার সময়', reviews, 'Status দিন "Review asked", তারপর WhatsApp মেসেজটি পাঠান।', 'রিভিউ'],
+  ].filter(([, lines]) => lines.length);
+
+  const count = sections.reduce((n, [, lines]) => n + lines.length, 0);
+  const url = SpreadsheetApp.getActiveSpreadsheet().getUrl();
+  const yesterdayLine = `গতকাল: নতুন অর্ডার ${bn_(newOrders)}টি, অগ্রিম নিশ্চিত ${tk_(advanceIn)}`;
+  const brand = readSettings_()['Business name'] || 'KitBaaz';
+
+  const body = count
+    ? `আজকের কাজ (${bn_(count)}টি)\n\n` +
+      sections.map(([head, lines, hint]) => `${head} (${bn_(lines.length)})\n${lines.join('\n')}\n${hint}`).join('\n\n') +
+      `\n\n${yesterdayLine}\n\nশিট: ${url}`
+    : `আজ কোনো কাজ বাকি নেই।\n\n${yesterdayLine}\n\nশিট: ${url}`;
+  const subject = count
+    ? `${brand} আজকের কাজ: ${sections.map(([, lines, , short]) => `${short} ${bn_(lines.length)}`).join(', ')}`
+    : `${brand}: আজ কোনো কাজ বাকি নেই`;
+  const telegram = count
+    ? `📋 ${subject}\n\n${sections.map(([head, lines]) => `${head}: ${bn_(lines.length)}`).join('\n')}\n\n${yesterdayLine}\n\nশিট: ${url}`
+    : `📋 ${subject}\n\n${yesterdayLine}`;
+  return { subject: subject, body: body, telegram: telegram, count: count };
+}
+
+function deliverSummary_(summary) {
+  sendAlertEmail_(summary.subject, summary.body);
+  sendTelegram_(summary.telegram);
+}
+
+// 01712345678 -> 01712-345678, easier to read when calling.
+function phoneText_(v) {
+  const p = String(v || '');
+  return /^01\d{9}$/.test(p) ? `${p.slice(0, 5)}-${p.slice(5)}` : p;
 }
 
 /* ------------------------------------------------------------------ */

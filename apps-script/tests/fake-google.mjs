@@ -110,6 +110,7 @@ export function makeEnv() {
   const mails = [];
   const fetches = [];
   const logs = [];
+  const triggers = [];
   const ctx = {
     console: { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(`ERROR ${a.join(' ')}`) },
     SpreadsheetApp: {
@@ -160,13 +161,28 @@ export function makeEnv() {
       },
     },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    ScriptApp: {
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1),
+      newTrigger: (fn) => {
+        const t = { fn, getHandlerFunction: () => fn };
+        const b = {
+          timeBased: () => b,
+          atHour: (h) => ((t.hour = h), b),
+          everyDays: (n) => ((t.everyDays = n), b),
+          inTimezone: (z) => ((t.tz = z), b),
+          create: () => (triggers.push(t), t),
+        };
+        return b;
+      },
+    },
   };
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx, { filename: 'Code.gs' });
   const run = (expr) => vm.runInContext(expr, ctx);
   env.ctx = ctx;
   env.run = run;
-  Object.assign(env, { ss, sheets, props, mails, fetches, logs });
+  Object.assign(env, { ss, sheets, props, mails, fetches, logs, triggers });
   return env;
 }
 

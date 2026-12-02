@@ -223,6 +223,29 @@ Notes:
   in its app and type the Courier and Courier tracking ID in yourself.
 - Steadfast's tracking code opens Steadfast's tracking page. Steadfast also texts the customer its own tracking link.
 
+## Daily summary email
+
+Once a day, an email to the **Alert email** in Settings lists what is waiting, with how many days
+each order has waited:
+
+| Section | Which orders |
+|---|---|
+| 💰 Payments to check | Pre-order with a TrxID, or an online payment flagged "যাচাই করুন" in the last 3 days |
+| 🛒 Order from ACEBOTT | Advance received, with the total per kit |
+| 📦 Add the shipping tracking number | Ordered from supplier 3+ days ago, no Shipping tracking no. |
+| 🛃 In customs | Customs |
+| 🚚 Long with the courier | Out for delivery for 4+ days |
+| 📞 Advance not paid | Pre-order with no TrxID, 2+ days old |
+| ⭐ Time to ask for a review | Delivered 3+ days ago |
+
+It ends with yesterday's new orders and advance confirmed. On days with nothing waiting, no email is sent.
+If Telegram is set up, a short version goes there too.
+
+- **Turn it on:** KitBaaz > **Turn on daily summary email**. Google asks for permission once (to run on a schedule).
+- **Time:** the **Daily summary hour** setting (0–23, Dhaka time, default 9). After changing it, turn it on again.
+- **See it now:** KitBaaz > **Send daily summary now** (sends even when there is nothing to do).
+- **Turn it off:** KitBaaz > **Turn off daily summary email**.
+
 ## Optional: Telegram alerts
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the steps. Copy the **token**.
