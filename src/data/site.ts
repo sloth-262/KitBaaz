@@ -10,7 +10,7 @@ export const site = {
   whatsapp: '8801402329251' as string | null, // international format without +, e.g. '8801XXXXXXXXX'
   messengerUsername: null as string | null, // the part after m.me/
   facebookUrl: null as string | null,
-  email: null as string | null,
+  email: 'kitbaaz@gmail.com' as string | null,
 
   // Pre-order terms shown across the site.
   advancePercent: 50,
@@ -21,9 +21,13 @@ export const site = {
   // them from there (/api/payment-info, src/lib/site-data.ts). Kit prices work
   // the same way, from the Sheet's Prices tab.
   payments: {
+    // Offered only while SSLCommerz is set up (availablePayments).
+    online: { labelBn: 'অনলাইনে পেমেন্ট', howBn: 'বিকাশ, নগদ, রকেট, কার্ড বা ইন্টারনেট ব্যাংকিং' },
     bkash: { labelBn: 'বিকাশ', howBn: 'Send Money' },
     nagad: { labelBn: 'নগদ', howBn: 'Send Money' },
     rocket: { labelBn: 'রকেট', howBn: 'Send Money' },
+    // Offered only once a valid "Bangla QR text" is in the Sheet (availablePayments).
+    qr: { labelBn: 'বাংলা QR', howBn: 'যেকোনো ব্যাংক বা মোবাইল অ্যাপ দিয়ে স্ক্যান' },
     bank: { labelBn: 'ব্যাংক ট্রান্সফার', howBn: '' },
   },
 
@@ -37,7 +41,8 @@ export const site = {
   testPrices: true,
 };
 
-export const paymentLabelsBn = () => Object.values(site.payments).map((p) => p.labelBn);
+export const paymentLabelsBn = (methods: readonly (keyof typeof site.payments)[]) =>
+  methods.map((m) => site.payments[m].labelBn);
 
 export const whatsappLink = (text?: string) =>
   site.whatsapp

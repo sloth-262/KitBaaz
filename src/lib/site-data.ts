@@ -9,6 +9,9 @@
 import { env, waitUntil } from 'cloudflare:workers';
 import { postToSheet, sheetConfigured } from './sheet';
 import { products } from '../data/products';
+import { parseBanglaQr } from './bangla-qr';
+import { PAYMENT_METHODS, type PaymentMethod } from './order';
+import { sslcommerzConfigured } from './sslcommerz';
 
 export type WalletInfo = { number: string | null };
 export type BankInfo = {
@@ -19,7 +22,10 @@ export type BankInfo = {
   routing: string | null;
   cardNumber: string | null;
 };
-export type PaymentInfo = { bkash: WalletInfo; nagad: WalletInfo; rocket: WalletInfo; bank: BankInfo };
+// qr.payload: the text of Shakil's Bangla QR (src/lib/bangla-qr.ts). Missing in
+// copies cached before Bangla QR was added.
+export type QrInfo = { payload: string | null };
+export type PaymentInfo = { bkash: WalletInfo; nagad: WalletInfo; rocket: WalletInfo; qr?: QrInfo; bank: BankInfo };
 export type Prices = Record<string, number>; // kit code -> price in Tk
 
 export type SiteData = { payments: PaymentInfo | null; prices: Prices };
@@ -50,6 +56,14 @@ export async function getSiteData(): Promise<SiteData> {
 }
 
 export const getPrices = async () => (await getSiteData()).prices;
+
+// The ways to pay the advance that the site offers right now: online only
+// while SSLCommerz is set up, Bangla QR only once the Sheet holds a valid
+// "Bangla QR text".
+export async function availablePayments(): Promise<PaymentMethod[]> {
+  const qrReady = parseBanglaQr((await getSiteData()).payments?.qr?.payload).qr !== null;
+  return PAYMENT_METHODS.filter((m) => (m === 'qr' ? qrReady : m === 'online' ? sslcommerzConfigured() : true));
+}
 
 const fresh = (e: Entry) => Date.now() - e.at < FRESH_MS;
 

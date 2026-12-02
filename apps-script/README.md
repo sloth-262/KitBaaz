@@ -50,6 +50,7 @@ In the **Settings** tab, fill in the **Value** column:
 | Bank branch | |
 | Bank routing number | needed for transfers from other banks |
 | Bank card number | optional |
+| Bangla QR text | the text inside your Bangla QR, see below |
 | Facebook page | `https://facebook.com/...` |
 
 Until a payment number is filled in, message drafts show `[নম্বর লিখুন]` ("write the number") so it is obvious.
@@ -113,15 +114,49 @@ sells the first time it reads the Sheet, so you only fill in **Price (Tk)**.
 - **KitBaaz > Check prices** lists which kits have a price and any cell it cannot read.
 - Do not change the codes in column A.
 
+### Bangla QR
+
+With Bangla QR, a customer can pay the advance from **any** bank or mobile banking app (bKash,
+Nagad, Rocket, DBBL, City and others) by scanning one QR. You get a Bangla QR from your bank or from
+a bKash / Nagad **merchant** account. It has to be in the business's name, not a developer's.
+
+1. Scan your Bangla QR with a QR reader (Google Lens, or the phone camera) and copy the **text**
+   it shows. It starts with `000201`.
+2. Paste it into **Bangla QR text** in the Settings tab.
+3. Run **KitBaaz > Check payment details**. The Bangla QR line must show ✓ with your business name.
+   If it says some characters are missing, copy the whole text again.
+
+Within 5 minutes the order form offers **বাংলা QR**. After ordering, the thank-you page shows a
+QR with that order's advance amount and order number already filled in, plus a button to save it
+as an image. The customer opens the image from the gallery in their app. To switch Bangla QR off,
+empty the setting.
+
+The website still never confirms a payment. Check it in the account where Bangla QR payments
+arrive, as with the other methods.
+
 ## Confirming advance payments
 
-The website never confirms a payment by itself. You do, in the bKash / Nagad / Rocket app or
-your bank statement.
+**Online payments (SSLCommerz) confirm themselves.** When a customer pays online, the website
+checks the payment with SSLCommerz. The sheet then:
+- sets **Status** to `Advance received`
+- fills in **Advance paid**
+- creates the **Tracking ID**
+- saves SSLCommerz's transaction ID in **TrxID**
+- sends you a "✅ অনলাইন পেমেন্ট" email with the WhatsApp draft
+
+You only send the draft. A payment the sheet is unsure about is saved with a note starting
+"যাচাই করুন" and a "⚠️" email, but the status is left alone: check it in the SSLCommerz merchant
+panel. That happens when SSLCommerz marks it risky, when it is less than the advance due, or when
+the order was already paid or cancelled. If a cancelled order was paid, refund it from the SSLCommerz panel.
+
+**Every other method** (bKash / Nagad / Rocket Send Money, Bangla QR, bank) you confirm yourself,
+in that app or your bank statement:
 
 1. After paying, the customer can enter their **TrxID** and the number they paid from on the
    thank-you page. For a **bank transfer** a bank's message has no phone number, so the page asks
    instead for the bank's **reference number** (saved in the TrxID column) and **the sender's
-   name and bank** (saved in Paid from). Match those and the amount in your bank app or statement. It lands in the **TrxID**, **Paid from** and **Payment claimed at** columns,
+   name and bank** (saved in Paid from). A **Bangla QR** payment works the same way: the
+   transaction ID from the customer's app, and which app and number they paid from. Match those and the amount in your bank app or statement. It lands in the **TrxID**, **Paid from** and **Payment claimed at** columns,
    which turn **bright yellow** while the status is still `Pre-order`, and you get a
    "পেমেন্ট দাবি" email. The Summary tab counts these under "Payments to check".
 2. Open the bKash / Nagad / Rocket app (or bank statement) and find that TrxID. Check the **amount** matches **Advance due**.
@@ -130,6 +165,63 @@ your bank statement.
 4. If it does not match, or there is no such TrxID: leave the status, and call the customer.
 
 Customers who do not use the box can send the TrxID on WhatsApp; type it into the **TrxID** column yourself.
+
+## Tracking an order
+
+Customers see where their kit is at `/track` on the website, using a **Tracking ID**.
+
+1. When you set **Status** to `Advance received`, the sheet fills in a **Tracking ID** (like `H5RT-J8F9`).
+   The WhatsApp draft now includes it and a link to the tracking page. Send it as usual.
+2. Order the kit on the ACEBOTT website yourself. Write their order number in **ACEBOTT order no.**
+   (only for you; customers don't see it) and set Status to `Ordered from supplier`.
+3. When ACEBOTT ships, paste their shipping tracking number into **Shipping tracking no.** and set
+   Status to `In transit`. The tracking page links it to 17TRACK, which shows where the package is.
+4. `Customs` when it reaches Bangladesh. Then book home delivery (see **Booking the courier** below),
+   or book in the courier's app and fill in **Courier** and **Courier tracking ID** yourself. The
+   page links to the courier's own live tracking.
+5. `Delivered` when it arrives.
+
+Every status change is written to **Status history** with the date. The tracking page shows those
+dates. Do not edit that column.
+
+**Estimated delivery** on the tracking page is the advance date + **Delivery days min–max** from
+Settings. If you know better (for example customs is slow), type a date into **Estimated delivery**
+and the page shows that date instead.
+
+The tracking page shows the kit, the steps, the dates, the tracking numbers and the balance still
+to pay. It never shows the customer's name, phone number or address. Changes reach the page within a minute.
+
+## Booking the courier
+
+When a kit is ready to go to the customer:
+
+1. In the Orders tab, set **Courier** (Steadfast, Pathao or RedX) on the row, or leave it empty
+   to use **Default courier** from Settings.
+2. Select the row(s) and run **KitBaaz > Book courier for selected rows**.
+3. Check the list it shows (customer, courier, amount to collect) and press **Yes**.
+   This creates real parcels with the courier.
+
+For each row booked, the sheet:
+- fills in **Courier** and **Courier tracking ID**
+- sets Status to `Out for delivery`
+- updates the WhatsApp draft with the courier and the tracking link. Send it.
+
+The amount to collect (COD) is **Price − Advance paid**. Rows that are still `Pre-order`, already
+booked or delivered are skipped, with the reason shown.
+
+Each courier needs its merchant API keys, from that courier's merchant panel, in **Script properties**:
+
+| Courier | Script properties |
+|---|---|
+| Steadfast | `STEADFAST_API_KEY`, `STEADFAST_SECRET_KEY` |
+| Pathao | `PATHAO_CLIENT_ID`, `PATHAO_CLIENT_SECRET`, `PATHAO_USERNAME` (login email), `PATHAO_PASSWORD`, `PATHAO_STORE_ID` |
+| RedX | `REDX_API_TOKEN` |
+
+Notes:
+- For a trial run, set `PATHAO_SANDBOX` or `REDX_SANDBOX` to `true` to book in that courier's test system.
+- Pathao and RedX work out the area from the address. If one refuses an address, book that parcel
+  in its app and type the Courier and Courier tracking ID in yourself.
+- Steadfast's tracking code opens Steadfast's tracking page. Steadfast also texts the customer its own tracking link.
 
 ## Optional: Telegram alerts
 
@@ -146,6 +238,8 @@ Customers who do not use the box can send the TrxID on WhatsApp; type it into th
 | `WEBHOOK_SECRET` | Set up sheet | Shared secret with the website |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | you (optional) | Telegram alerts |
 | `AGENT_WEBHOOK_URL`, `AGENT_WEBHOOK_SECRET` | you (Day 5) | `order.created` and `payment.claimed` events for the agent |
+| Courier keys (see Booking the courier) | Shakil | Book courier |
+| `PATHAO_TOKEN`, `PATHAO_TOKEN_UNTIL` | the script | Pathao login, renewed every few days. Do not edit. |
 | `seq_YYMMDD` | the script | Order number counter per day. Do not edit. |
 
 ## Rules for the Orders tab
@@ -155,6 +249,7 @@ Customers who do not use the box can send the TrxID on WhatsApp; type it into th
   advance due (edit it if the customer paid a different amount). Setting `Delivered` fills **Delivery date**.
 - **Balance** is a formula (Price - Advance paid). Do not type over it.
 - Messages are drafts. Read them before tapping **WhatsApp-এ পাঠান**.
+- Do not change a **Tracking ID** after the customer has it: their link would stop working.
 
 ## Tests
 

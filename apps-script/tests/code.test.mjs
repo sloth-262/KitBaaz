@@ -36,7 +36,7 @@ function setUp() {
   const orders = env.ss.getSheetByName('Orders');
   const cols = env.ctx.cols_(orders);
   const cell = (row, key) => orders.get(row, cols[key]);
-  return { ...env, secret, orders, cols, cell };
+  return Object.assign(env, { secret, orders, cols, cell }); // same object, so tests can set env.fetchReply
 }
 
 const today = () => {
@@ -66,6 +66,23 @@ test('setup can run twice without wiping orders', () => {
   env.ctx.setupSheet();
   assert.equal(env.orders.getLastRow(), 2);
   assert.equal(env.props.get('WEBHOOK_SECRET'), env.secret);
+});
+
+test('works when the Orders tab is a Google Sheets table with typed columns', () => {
+  const env = setUp();
+  env.orders.typedCols = new Set(Object.values(env.cols)); // every column typed
+  env.ctx.setupSheet(); // used to stop with "You can't set the number format of cells in a typed column"
+  assert.deepEqual(env.orders.pending, []); // no refusal left to surface after the try
+  const res = post(env, { secret: env.secret, order: order() });
+  assert.equal(res.ok, true);
+  assert.equal(env.cell(2, 'phone'), '01712345678');
+  assert.deepEqual(env.orders.pending, []);
+});
+
+test('other formatting errors still stop the script', () => {
+  const env = setUp();
+  const range = { setNumberFormat: () => { throw new Error('Service error: Spreadsheets'); } };
+  assert.throws(() => env.ctx.format_(range, '@'), /Service error/);
 });
 
 test('rejects a wrong secret or a broken order', () => {
@@ -222,7 +239,7 @@ test('status change refreshes the draft and fills Advance paid / Delivery date',
   assert.match(cell(2, 'message'), /৳ ৪,০০০ পেয়েছি/);
 
   edit('status', 'Out for delivery');
-  assert.match(cell(2, 'message'), /বাকি টাকা: ৳ ৫,০০০/);
+  assert.match(cell(2, 'message'), /বাকি টাকা ৳ ৫,০০০ ডেলিভারির সময়/);
 
   edit('status', 'Delivered');
   assert.ok(isDate(cell(2, 'deliveryDate')));
@@ -407,8 +424,9 @@ test('set up adds new columns to a sheet made by an older version, keeping order
   old.getRange(2, 1, 1, 2).setValues([['KB-261126-001', new Date()]]);
   env.ctx.setupSheet();
   const headers = old.data[0];
-  assert.equal(headers.length, 21);
-  assert.deepEqual(headers.slice(18), ['TrxID', 'Paid from', 'Payment claimed at']);
+  assert.equal(headers.length, env.run('COLUMNS').length);
+  assert.deepEqual(headers.slice(18, 21), ['TrxID', 'Paid from', 'Payment claimed at']);
+  assert.equal(headers[headers.length - 1], 'Status history');
   assert.equal(old.get(2, 1), 'KB-261126-001');
 });
 
@@ -464,4 +482,296 @@ test('bad kit codes from the website are not added', () => {
   const env = setUp();
   siteData(env, [{ code: '=HYPERLINK("x")', name: 'x' }, { code: 'QE001', name: 'ok' }]);
   assert.deepEqual(env.ss.getSheetByName('Prices').data.slice(1).map((r) => r[0]), ['QE001']);
+});
+
+/* ---------------- Bangla QR ---------------- */
+
+// A static Bangla QR as a bank would issue it (made-up account), with a valid CRC.
+const QR_BODY =
+  '000201010211' +
+  '26310013bd.gov.bb.bqr01101234567890' +
+  '52045999530305058' + '02BD' + '5912KITBAAZ SHOP' + '6005DHAKA' + '62060702T1' + '6304';
+
+test('Bangla QR: the Sheet and the website compute the same checksum', async () => {
+  const { crc16, parseBanglaQr, qrForPayment } = await import('../../src/lib/bangla-qr.ts');
+  const env = setUp();
+  assert.equal(crc16('123456789'), '29B1'); // CRC-16/CCITT-FALSE check value
+  assert.equal(env.run(`crc16_(${JSON.stringify(QR_BODY)})`), crc16(QR_BODY));
+
+  const text = QR_BODY + crc16(QR_BODY);
+  const { qr } = parseBanglaQr(text);
+  assert.equal(qr.merchantName, 'KITBAAZ SHOP');
+  const pay = qrForPayment(qr, 2250, 'KB-261202-001');
+  assert.match(pay, /^000201010212/); // dynamic
+  assert.match(pay, /54042250/);
+  assert.match(pay, /6240011[3]KB-261202-0010513KB-261202-0010702T1/); // keeps the terminal label
+  assert.equal(parseBanglaQr(pay).problem, null);
+  assert.equal(env.run(`parseQr_(${JSON.stringify(pay)}).crcOk`), true);
+  assert.equal(parseBanglaQr(text.slice(0, -1) + (text.endsWith('0') ? '1' : '0')).problem, 'bad_checksum');
+});
+
+test('Bangla QR: Check payment details reports the QR, and the website gets its text', () => {
+  const env = setUp();
+  assert.match(env.run('paymentDetailsReport_()'), /– Bangla QR text: empty/);
+  const text = QR_BODY + env.run(`crc16_(${JSON.stringify(QR_BODY)})`);
+  setSetting(env, 'Bangla QR text', `\n${text.slice(0, 40)}\n${text.slice(40)} `); // pasted with line breaks
+  assert.match(env.run('paymentDetailsReport_()'), /✓ Bangla QR text: pays to KITBAAZ SHOP, DHAKA/);
+  assert.equal(post(env, { secret: env.secret, action: 'paymentInfo' }).payments.qr.payload, text);
+
+  setSetting(env, 'Bangla QR text', text.replace('DHAKA', 'DHAKX'));
+  assert.match(env.run('paymentDetailsReport_()'), /✗ Bangla QR text: some characters are missing/);
+  setSetting(env, 'Bangla QR text', 'https://example.com');
+  assert.match(env.run('paymentDetailsReport_()'), /✗ Bangla QR text: this is not QR payment text/);
+});
+
+test('Bangla QR orders: message draft points to the QR, claims take any app and ID', () => {
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order({ payment: 'qr' }) });
+  assert.equal(env.cell(2, 'payment'), 'বাংলা QR');
+  assert.match(env.cell(2, 'message'), /বাংলা QR.*স্ক্যান করে ৳ ৪,৫০০ পে করুন/);
+  env.mails.length = 0;
+  assert.equal(claim(env, { orderId, trxId: 'BQR-2612/77', paidFrom: 'City Bank app, 1234' }).ok, true);
+  assert.equal(env.cell(2, 'paidFrom'), 'City Bank app, 1234');
+  assert.match(env.mails[0].body, /যে অ্যাপ \/ অ্যাকাউন্ট থেকে: City Bank app, 1234\n/);
+  assert.doesNotMatch(env.mails[0].body, /আলাদা/);
+});
+
+/* ---------------- tracking ---------------- */
+
+const editCell = (env, key, value, row = 2) => {
+  env.orders.set(row, env.cols[key], value);
+  env.ctx.onEdit({ range: env.orders.getRange(row, env.cols[key]) });
+};
+const track = (env, trackingId) => post(env, { secret: env.secret, action: 'track', trackingId });
+
+test('tracking: an ID is made when the advance is confirmed, and the draft links to it', () => {
+  const env = setUp();
+  post(env, { secret: env.secret, order: order() });
+  assert.equal(env.cell(2, 'trackingId'), ''); // not before the advance
+  assert.equal(track(env, 'ABCD-EFGH').error, 'not_found');
+
+  editCell(env, 'status', 'Advance received');
+  const id = env.cell(2, 'trackingId');
+  assert.match(id, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+  const msg = env.cell(2, 'message');
+  assert.match(msg, new RegExp(`ট্র্যাকিং আইডি: ${id}`));
+  assert.match(msg, new RegExp(`https://kitbaaz.kitbaaz.workers.dev/track/[?]t=${id.replace('-', '')}`));
+
+  editCell(env, 'status', 'In transit');
+  assert.equal(env.cell(2, 'trackingId'), id); // kept
+  assert.match(env.cell(2, 'history'), /^\d\d\/\d\d\/\d{4} Advance received\n\d\d\/\d\d\/\d{4} In transit$/);
+});
+
+test('tracking: the website gets the status, dates and tracking numbers, but no personal details', () => {
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order() });
+  editCell(env, 'status', 'Advance received');
+  editCell(env, 'status', 'In transit');
+  editCell(env, 'shipTracking', 'YT2433100012345');
+  const id = env.cell(2, 'trackingId');
+
+  const res = track(env, ` ${id.toLowerCase().replace('-', ' ')} `); // typed loosely
+  assert.equal(res.ok, true);
+  const o = res.order;
+  assert.equal(o.orderId, orderId);
+  assert.equal(o.status, 'In transit');
+  assert.deepEqual(o.history.map((h) => h.status), ['Advance received', 'In transit']);
+  assert.equal(o.shipTracking, 'YT2433100012345');
+  assert.equal(o.balance, 4500);
+  assert.equal(o.eta.typed, false);
+  const days = (Date.parse(o.eta.to) - Date.parse(o.history[0].date)) / 86400000;
+  assert.equal(days, 14);
+  const text = JSON.stringify(res);
+  assert.doesNotMatch(text, /রহিম|01712345678|ধানমন্ডি/);
+
+  const eta = new Date('2026-12-20T12:00:00+06:00');
+  editCell(env, 'eta', eta);
+  assert.deepEqual({ ...track(env, id).order.eta }, { from: eta.toISOString(), to: eta.toISOString(), typed: true });
+
+  editCell(env, 'status', 'Cancelled');
+  assert.equal(track(env, id).order.eta, null);
+});
+
+/* ---------------- courier booking ---------------- */
+
+// An order whose advance is in, ready for home delivery.
+function readyToShip(env, over = {}) {
+  const { orderId } = post(env, { secret: env.secret, order: order(over) });
+  const row = env.orders.getLastRow();
+  editCell(env, 'status', 'Advance received', row);
+  editCell(env, 'status', 'Customs', row);
+  return orderId;
+}
+const book = (env, rows = [2]) => env.run(`bookRows_(planBooking_(${JSON.stringify(rows)}).ready)`);
+
+test('booking: Steadfast gets the customer, address and the balance as COD', () => {
+  const env = setUp();
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  const orderId = readyToShip(env);
+  env.fetches.length = 0;
+  env.fetchReply = () => ({ code: 200, body: { status: 200, consignment: { consignment_id: 131822154, tracking_code: '7DB724A65D4' } } });
+
+  const [line] = book(env);
+  assert.match(line, /^✓ .* Steadfast 7DB724A65D4/);
+  const call = env.fetches[0];
+  assert.equal(call.url, 'https://portal.packzy.com/api/v1/create_order');
+  assert.equal(call.opts.headers['Api-Key'], 'k');
+  const sent = JSON.parse(call.opts.payload);
+  assert.equal(sent.invoice, orderId);
+  assert.equal(sent.recipient_phone, '01712345678');
+  assert.equal(sent.cod_amount, 4500); // 9000 - 4500 advance
+  assert.match(sent.recipient_address, /ধানমন্ডি, ঢাকা$/);
+
+  assert.equal(env.cell(2, 'courier'), 'Steadfast');
+  assert.equal(env.cell(2, 'courierId'), '7DB724A65D4');
+  assert.equal(env.cell(2, 'status'), 'Out for delivery');
+  assert.match(env.cell(2, 'message'), /কুরিয়ার: Steadfast, ট্র্যাকিং নম্বর 7DB724A65D4/);
+  assert.match(env.cell(2, 'history'), /Out for delivery$/);
+  assert.equal(track(env, env.cell(2, 'trackingId')).order.courierId, '7DB724A65D4');
+
+  env.fetches.length = 0;
+  assert.equal(book(env).length, 0); // already booked: skipped, nothing sent
+  assert.equal(env.fetches.length, 0);
+});
+
+test('booking: rows that are not ready are skipped with a reason', () => {
+  const env = setUp();
+  post(env, { secret: env.secret, order: order() }); // still Pre-order
+  const plan = env.run('planBooking_([2])');
+  assert.equal(plan.ready.length, 0);
+  assert.match(plan.skipped[0], /status is Pre-order/);
+});
+
+test('booking: a refusal or missing keys leave the row unchanged', () => {
+  const env = setUp();
+  readyToShip(env);
+  assert.match(book(env)[0], /✗ .*STEADFAST_API_KEY/);
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  env.fetchReply = () => ({ code: 200, body: { status: 400, errors: { recipient_phone: ['invalid'] } } });
+  assert.match(book(env)[0], /✗ .*recipient_phone/);
+  assert.equal(env.cell(2, 'courierId'), '');
+  assert.equal(env.cell(2, 'status'), 'Customs');
+});
+
+test('booking: Pathao logs in once, keeps the token, and needs no city or zone', () => {
+  const env = setUp();
+  ['PATHAO_CLIENT_ID', 'PATHAO_CLIENT_SECRET', 'PATHAO_USERNAME', 'PATHAO_PASSWORD'].forEach((k) => env.props.set(k, 'x'));
+  env.props.set('PATHAO_STORE_ID', '1234');
+  readyToShip(env, { phone: '01811111111' });
+  readyToShip(env, { phone: '01822222222' });
+  editCell(env, 'courier', 'Pathao', 2);
+  editCell(env, 'courier', 'Pathao', 3);
+  env.fetches.length = 0;
+  let n = 0;
+  env.fetchReply = (url) =>
+    url.endsWith('/issue-token')
+      ? { code: 200, body: { access_token: 'tok', expires_in: 432000 } }
+      : { code: 200, body: { code: 200, data: { consignment_id: `DL1212${++n}` } } };
+
+  const lines = book(env, [2, 3]);
+  assert.ok(lines.every((l) => l.startsWith('✓')), lines.join('\n'));
+  assert.equal(env.fetches.filter((f) => f.url.endsWith('/issue-token')).length, 1);
+  const sent = JSON.parse(env.fetches[1].opts.payload);
+  assert.equal(env.fetches[1].opts.headers.Authorization, 'Bearer tok');
+  assert.equal(sent.store_id, 1234);
+  assert.equal(sent.delivery_type, 48);
+  assert.equal(sent.item_type, 2);
+  assert.equal(sent.amount_to_collect, 4500);
+  assert.ok(!('recipient_city' in sent) && !('recipient_zone' in sent));
+  assert.equal(env.cell(3, 'courierId'), 'DL12122');
+});
+
+test('booking: RedX sends the token header and saves its tracking_id', () => {
+  const env = setUp();
+  env.props.set('REDX_API_TOKEN', 'jwt');
+  setSetting(env, 'Default courier', 'RedX');
+  readyToShip(env);
+  env.fetches.length = 0;
+  env.fetchReply = () => ({ code: 201, body: { tracking_id: '20A312THJDJ8' } });
+  assert.match(book(env)[0], /^✓ .* RedX 20A312THJDJ8/);
+  assert.equal(env.fetches[0].url, 'https://openapi.redx.com.bd/v1.0.0-beta/parcel');
+  assert.equal(env.fetches[0].opts.headers['API-ACCESS-TOKEN'], 'Bearer jwt');
+  const sent = JSON.parse(env.fetches[0].opts.payload);
+  assert.equal(sent.cash_collection_amount, '4500');
+  assert.equal(sent.parcel_weight, '2000'); // 2 kits x 1 kg, in grams
+});
+
+/* ---------------- online payment (SSLCommerz) ---------------- */
+
+const paid = (env, payment) => post(env, { secret: env.secret, action: 'onlinePaid', payment });
+const onlinePayment = (orderId, over = {}) => ({
+  orderId,
+  tranId: `${orderId}-AB3C`,
+  valId: '2612021234abcd',
+  amount: 4500,
+  bankTranId: 'BK9X12',
+  cardType: 'BKASH-BKash',
+  risky: false,
+  ...over,
+});
+
+test('online: the website reads the amount to charge from the Sheet', () => {
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order({ payment: 'online' }) });
+  const res = post(env, { secret: env.secret, action: 'paymentOrder', orderId });
+  assert.equal(res.order.advanceDue, 4500);
+  assert.equal(res.order.status, 'Pre-order');
+  assert.equal(res.order.phone, '01712345678');
+  assert.equal(post(env, { secret: env.secret, action: 'paymentOrder', orderId: 'KB-000000-999' }).error, 'not_found');
+  assert.match(env.cell(2, 'message'), /"পেমেন্ট করুন" বোতামে/);
+});
+
+test('online: a verified payment confirms the order, makes a tracking ID and alerts once', () => {
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order({ payment: 'online' }) });
+  env.mails.length = 0;
+  const res = paid(env, onlinePayment(orderId));
+  assert.equal(res.ok, true);
+  assert.equal(res.confirmed, true);
+  assert.equal(env.cell(2, 'status'), 'Advance received');
+  assert.equal(env.cell(2, 'advancePaid'), 4500);
+  assert.equal(res.trackingId, env.cell(2, 'trackingId'));
+  assert.match(res.trackingId, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(env.cell(2, 'trxId'), `${orderId}-AB3C`);
+  assert.equal(env.cell(2, 'paidFrom'), 'Online: BKASH-BKash');
+  assert.match(env.cell(2, 'notes'), /val_id 2612021234abcd, bank BK9X12/);
+  assert.match(env.cell(2, 'message'), /আপনার অগ্রিম ৳ ৪,৫০০ পেয়েছি.*\n.*\n\nট্র্যাকিং আইডি/);
+  assert.match(env.cell(2, 'history'), /Advance received$/);
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /অর্ডার নিশ্চিত/);
+
+  // The browser return and the IPN both report it: the second is a repeat.
+  const again = paid(env, onlinePayment(orderId));
+  assert.equal(again.repeat, true);
+  assert.equal(again.trackingId, res.trackingId);
+  assert.equal(env.mails.length, 1);
+});
+
+test('online: risky, short or late payments are saved but left for Shakil to check', () => {
+  const cases = [
+    [{ risky: true }, 'Pre-order', /ঝুঁকিপূর্ণ/],
+    [{ amount: 4000 }, 'Pre-order', /৳ ৪,৫০০ হওয়ার কথা, এসেছে ৳ ৪,০০০/],
+  ];
+  for (const [over, status, note] of cases) {
+    const env = setUp();
+    const { orderId } = post(env, { secret: env.secret, order: order({ payment: 'online' }) });
+    env.mails.length = 0;
+    const res = paid(env, onlinePayment(orderId, over));
+    assert.equal(res.confirmed, false);
+    assert.equal(env.cell(2, 'status'), status);
+    assert.equal(env.cell(2, 'trackingId'), '');
+    assert.match(env.cell(2, 'notes'), note);
+    assert.match(env.mails[0].subject, /^⚠️/);
+  }
+
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order({ payment: 'online' }) });
+  editCell(env, 'status', 'Cancelled');
+  const res = paid(env, onlinePayment(orderId));
+  assert.equal(res.confirmed, false);
+  assert.equal(env.cell(2, 'status'), 'Cancelled');
+  assert.match(env.cell(2, 'notes'), /টাকা ফেরত/);
+  assert.equal(paid(env, { orderId, tranId: 'x', amount: 1 }).error, 'bad_payment');
 });

@@ -3,7 +3,8 @@
 
 import { toBnDigits } from './bn';
 
-export const PAYMENT_METHODS = ['bkash', 'nagad', 'rocket', 'bank'] as const;
+// online = SSLCommerz (confirmed automatically); the others are sent by hand and checked by Shakil.
+export const PAYMENT_METHODS = ['online', 'bkash', 'nagad', 'rocket', 'qr', 'bank'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const MAX_QUANTITY = 5;
@@ -90,6 +91,8 @@ export function orderTotals(unitPrice: number, quantity: number, advancePercent:
 // For mobile wallets the customer gives the TrxID and the number they paid from.
 // For a bank transfer there is no phone number in the bank's message, so they
 // give the bank's reference number and the sender's name and bank instead.
+// A Bangla QR payment works the same way: the app's transaction ID, and which
+// app and account it was paid from.
 // The Sheet re-checks these against the payment method saved on the order.
 export type PaymentClaim = { orderId: string; key: string; trxId: string; paidFrom: string };
 export type ClaimErrors = Partial<Record<'trxId' | 'paidFrom', string>>;
@@ -113,14 +116,21 @@ export function validatePaymentClaim(raw: Record<string, unknown>): { input: Pay
   const method = clean(raw.method, 10);
   const base = { orderId: clean(raw.orderId, 30).toUpperCase(), key: clean(raw.key, 40).toLowerCase() };
 
-  if (method === 'bank') {
+  // Bank transfers and Bangla QR payments (made from any bank or wallet app)
+  // have IDs in many formats, and the sender is described in words.
+  if (method === 'bank' || method === 'qr') {
+    const qr = method === 'qr';
     const trxId = normalizeBankRef(clean(raw.trxId, 40));
     if (!/^[A-Z0-9][A-Z0-9/-]{3,29}$/.test(trxId)) {
-      errors.trxId = 'ব্যাংকের রসিদ বা অ্যাপে থাকা ট্রানজেকশন / রেফারেন্স নম্বর লিখুন।';
+      errors.trxId = qr
+        ? 'পেমেন্টের পর অ্যাপে বা SMS-এ যে ট্রানজেকশন আইডি পেয়েছেন, সেটি লিখুন।'
+        : 'ব্যাংকের রসিদ বা অ্যাপে থাকা ট্রানজেকশন / রেফারেন্স নম্বর লিখুন।';
     }
     const paidFrom = clean(raw.paidFrom, 80);
     if (paidFrom.length < 3 || /^[=+\-@]/.test(paidFrom)) {
-      errors.paidFrom = 'যার অ্যাকাউন্ট থেকে পাঠিয়েছেন তার নাম আর ব্যাংকের নাম লিখুন।';
+      errors.paidFrom = qr
+        ? 'কোন অ্যাপ থেকে আর কোন নম্বর বা অ্যাকাউন্ট থেকে পাঠিয়েছেন, লিখুন।'
+        : 'যার অ্যাকাউন্ট থেকে পাঠিয়েছেন তার নাম আর ব্যাংকের নাম লিখুন।';
     }
     return { input: { ...base, trxId, paidFrom }, errors };
   }

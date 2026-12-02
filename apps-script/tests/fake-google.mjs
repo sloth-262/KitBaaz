@@ -50,7 +50,15 @@ class FakeRange {
   setFormulaR1C1(f) { return this.setFormula(f); }
   setRichTextValue(v) { this.sheet.links.set(`${this.row},${this.col}`, v); this.sheet.set(this.row, this.col, v.text); return this; }
   clearContent() { this.cells((r, c) => this.sheet.set(r, c, '')); return this; }
-  setNumberFormat(f) { this.cells((r, c) => this.sheet.formats.set(`${r},${c}`, f)); return this; }
+  setNumberFormat(f) {
+    // Like a Google Sheets table: typed columns refuse a number format. As in
+    // the real Sheets, the error is held back until the change is sent (flush).
+    let typed = false;
+    this.cells((r, c) => { if (this.sheet.typedCols?.has(c)) typed = true; });
+    if (typed) { this.sheet.pending.push("You can't set the number format of cells in a typed column."); return this; }
+    this.cells((r, c) => this.sheet.formats.set(`${r},${c}`, f));
+    return this;
+  }
   getSheet() { return this.sheet; }
   getRow() { return this.row; }
   getColumn() { return this.col; }
@@ -63,7 +71,7 @@ for (const m of ['setFontWeight', 'setBackground', 'setWrap', 'setWrapStrategy',
 
 class FakeSheet {
   constructor(name, id) {
-    Object.assign(this, { name, id, data: [], maxRows: 1000, formulas: new Map(), links: new Map(), formats: new Map() });
+    Object.assign(this, { name, id, data: [], maxRows: 1000, formulas: new Map(), links: new Map(), formats: new Map(), pending: [] });
   }
   get(r, c) { return this.data[r - 1]?.[c - 1] ?? ''; }
   set(r, c, v) {
@@ -97,6 +105,7 @@ export function makeEnv() {
     getUrl: () => 'https://docs.google.com/spreadsheets/d/TEST/edit',
     setActiveSheet() {},
   };
+  const env = {};
   const props = new Map();
   const mails = [];
   const fetches = [];
@@ -105,6 +114,12 @@ export function makeEnv() {
     console: { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(`ERROR ${a.join(' ')}`) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
+      flush: () => {
+        for (const sheet of ss.getSheets()) {
+          const msg = sheet.pending.shift();
+          if (msg) { sheet.pending.length = 0; throw new Error(msg); }
+        }
+      },
       getUi: () => { throw new Error('no UI in tests'); },
       newRichTextValue: () => {
         const v = {};
@@ -125,22 +140,33 @@ export function makeEnv() {
     Utilities: {
       getUuid: randomUUID,
       formatDate: (d, tz, fmt) => {
-        assert.equal(fmt, 'yyMMdd');
+        assert.ok(fmt === 'yyMMdd' || fmt === 'dd/MM/yyyy', `unsupported format ${fmt}`);
         const p = Object.fromEntries(
-          new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: '2-digit', month: '2-digit', day: '2-digit' })
+          new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
             .formatToParts(d).map((x) => [x.type, x.value]),
         );
-        return `${p.year}${p.month}${p.day}`;
+        return fmt === 'yyMMdd' ? `${p.year.slice(2)}${p.month}${p.day}` : `${p.day}/${p.month}/${p.year}`;
       },
     },
     ContentService: { createTextOutput: (s) => ({ content: s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     MailApp: { sendEmail: (m) => mails.push(m) },
-    UrlFetchApp: { fetch: (url, opts) => { fetches.push({ url, opts }); return {}; } },
+    // Tests can set env.fetchReply = (url, opts) => ({ code, body }) to answer like a courier API.
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        fetches.push({ url, opts });
+        const r = env.fetchReply ? env.fetchReply(url, opts) : { code: 200, body: {} };
+        const text = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+        return { getResponseCode: () => r.code, getContentText: () => text };
+      },
+    },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
   };
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx, { filename: 'Code.gs' });
   const run = (expr) => vm.runInContext(expr, ctx);
-  return { ctx, run, ss, sheets, props, mails, fetches, logs };
+  env.ctx = ctx;
+  env.run = run;
+  Object.assign(env, { ss, sheets, props, mails, fetches, logs });
+  return env;
 }
 

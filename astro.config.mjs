@@ -16,6 +16,15 @@ export default defineConfig({
       // Cloudflare Turnstile spam check. Leave both unset to switch it off.
       TURNSTILE_SECRET_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
       PUBLIC_TURNSTILE_SITE_KEY: envField.string({ context: 'client', access: 'public', optional: true }),
+      // SSLCommerz online payment. Leave unset to switch it off.
+      SSLCOMMERZ_STORE_ID: envField.string({ context: 'server', access: 'secret', optional: true }),
+      SSLCOMMERZ_STORE_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // "true" while using a sandbox store from developer.sslcommerz.com.
+      SSLCOMMERZ_SANDBOX: envField.string({ context: 'server', access: 'secret', optional: true }),
     },
   },
+  // SSLCommerz sends the customer back with a form POST from its own site,
+  // which Astro's built-in check would refuse. src/middleware.ts does the
+  // same check for every other route.
+  security: { checkOrigin: false },
 });

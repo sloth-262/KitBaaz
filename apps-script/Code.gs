@@ -50,9 +50,41 @@ const COLUMNS = [
   ['trxId', 'TrxID', 120],
   ['paidFrom', 'Paid from', 115],
   ['claimedAt', 'Payment claimed at', 140],
+  // Tracking (the customer's tracking page, /track). Tracking ID is made when
+  // the status first becomes "Advance received". Shakil fills in the rest as
+  // the kit moves; Courier and Courier tracking ID are also filled in by
+  // KitBaaz > Book courier. Estimated delivery: leave empty to use the advance
+  // date + Delivery days, or type a date to show that instead.
+  ['trackingId', 'Tracking ID', 110],
+  ['supplierOrder', 'ACEBOTT order no.', 130],
+  ['shipTracking', 'Shipping tracking no.', 150],
+  ['courier', 'Courier', 100],
+  ['courierId', 'Courier tracking ID', 150],
+  ['eta', 'Estimated delivery', 110],
+  ['history', 'Status history', 280],
 ];
 
-const PAYMENT_LABELS = { bkash: 'বিকাশ', nagad: 'নগদ', rocket: 'রকেট', bank: 'ব্যাংক ট্রান্সফার' };
+// Statuses after the advance is confirmed: these get a Tracking ID.
+const TRACKED_STATUSES = [
+  'Advance received',
+  'Ordered from supplier',
+  'In transit',
+  'Customs',
+  'Out for delivery',
+  'Delivered',
+  'Review asked',
+];
+const COURIERS = ['Steadfast', 'Pathao', 'RedX'];
+
+const PAYMENT_LABELS = {
+  online: 'অনলাইন পেমেন্ট',
+  bkash: 'বিকাশ',
+  nagad: 'নগদ',
+  rocket: 'রকেট',
+  qr: 'বাংলা QR',
+  bank: 'ব্যাংক ট্রান্সফার',
+};
+const ONLINE_LABEL = PAYMENT_LABELS.online;
 const WALLET_SETTING = { bkash: 'bKash number', nagad: 'Nagad number', rocket: 'Rocket number' };
 // [key sent to the website, setting name, Bangla label in messages]
 const BANK_FIELDS = [
@@ -64,6 +96,8 @@ const BANK_FIELDS = [
   ['cardNumber', 'Bank card number', 'কার্ড নম্বর'],
 ];
 const BANK_LABEL = PAYMENT_LABELS.bank;
+const QR_LABEL = PAYMENT_LABELS.qr;
+const QR_SETTING = 'Bangla QR text';
 
 const SETTINGS = [
   ['Business name', 'KitBaaz', 'Shown at the end of customer messages'],
@@ -82,7 +116,16 @@ const SETTINGS = [
   ['Bank branch', '', ''],
   ['Bank routing number', '', 'Needed for transfers from other banks'],
   ['Bank card number', '', 'Optional: card number for card transfers'],
+  [
+    'Bangla QR text',
+    '',
+    'Scan your Bangla QR (from your bank or bKash/Nagad merchant account) with a QR reader such as Google Lens, ' +
+      'copy the text (it starts with 000201) and paste it here. Then run KitBaaz > Check payment details.',
+  ],
   ['Facebook page', '', 'Link used in review request messages'],
+  ['Website address', 'https://kitbaaz.kitbaaz.workers.dev', 'Used for tracking links in customer messages. Change it when the domain is ready.'],
+  ['Default courier', 'Steadfast', 'KitBaaz > Book courier uses this when a row has no Courier: Steadfast, Pathao or RedX'],
+  ['Parcel weight (kg)', '1', 'Weight of one kit box with packing, sent to the courier'],
 ];
 
 const SHEETS = { orders: 'Orders', summary: 'Summary', settings: 'Settings', prices: 'Prices' };
@@ -108,6 +151,9 @@ function doPost(e) {
   if (!secret || body.secret !== secret) return json_({ ok: false, error: 'forbidden' });
 
   if (body.action === 'payment') return handlePaymentClaim_(body.payment);
+  if (body.action === 'track') return json_(trackOrder_(body.trackingId));
+  if (body.action === 'paymentOrder') return json_(paymentOrder_(body.orderId));
+  if (body.action === 'onlinePaid') return handleOnlinePaid_(body.payment);
   if (body.action === 'paymentInfo') return json_({ ok: true, payments: paymentInfo_(readSettings_()) });
   if (body.action === 'siteData') {
     // Everything the website reads from the Sheet, in one call: payment details and kit prices.
@@ -185,7 +231,7 @@ function savePaymentClaim_(p) {
   const previous = String(get('trxId') || '');
   const repeat = previous === p.trxId && String(get('paidFrom')) === p.paidFrom;
   if (!repeat) {
-    sheet.getRange(rowNum, cols.paidFrom).setNumberFormat('@');
+    format_(sheet.getRange(rowNum, cols.paidFrom), '@');
     sheet.getRange(rowNum, cols.trxId).setValue(p.trxId);
     sheet.getRange(rowNum, cols.paidFrom).setValue(p.paidFrom);
     sheet.getRange(rowNum, cols.claimedAt).setValue(new Date());
@@ -213,9 +259,9 @@ function savePaymentClaim_(p) {
 
 // Mobile wallets: TrxID of letters and digits, paid from a mobile number
 // (Rocket account numbers are the mobile number plus one digit).
-// Bank: any reference number, paid from "name, bank".
+// Bank and Bangla QR: any reference number, paid from "name, bank" or "app, number".
 function checkClaimFor_(label, p) {
-  if (label === BANK_LABEL) return null;
+  if (label === BANK_LABEL || label === QR_LABEL) return null;
   if (!/^[A-Z0-9]{6,20}$/.test(p.trxId)) return 'bad_trx_id';
   const phone = label === PAYMENT_LABELS.rocket ? /^01[3-9]\d{8,9}$/ : /^01[3-9]\d{8}$/;
   if (!phone.test(p.paidFrom)) return 'bad_phone';
@@ -225,18 +271,21 @@ function checkClaimFor_(label, p) {
 function notifyPaymentClaim_(row) {
   const url = rowUrl_(row.rowNum);
   const bank = row.payment === BANK_LABEL;
+  const qr = row.payment === QR_LABEL;
   // Rocket account = mobile number + 1 digit, so compare the first 11 digits.
   const otherNumber =
-    !bank && row.paidFrom.slice(0, 11) !== row.phone ? ` (অর্ডারের নম্বর ${row.phone} থেকে আলাদা)` : '';
+    !bank && !qr && row.paidFrom.slice(0, 11) !== row.phone ? ` (অর্ডারের নম্বর ${row.phone} থেকে আলাদা)` : '';
   const check = bank
     ? 'ব্যাংক অ্যাপ বা স্টেটমেন্টে টাকার পরিমাণ, নাম আর রেফারেন্স মিলিয়ে দেখুন।'
-    : `${row.payment} অ্যাপে TrxID মিলিয়ে দেখুন।`;
+    : qr
+      ? 'যে অ্যাকাউন্টে বাংলা QR-এর টাকা আসে (ব্যাংক বা মার্চেন্ট অ্যাপ), সেখানে টাকার পরিমাণ আর ট্রানজেকশন আইডি মিলিয়ে দেখুন।'
+      : `${row.payment} অ্যাপে TrxID মিলিয়ে দেখুন।`;
   const text =
     `অর্ডার নম্বর: ${row.id}\n` +
     `নাম: ${row.customer}\n` +
     `মাধ্যম: ${row.payment}\n` +
     `${bank ? 'রেফারেন্স নম্বর' : 'TrxID'}: ${row.trxId}\n` +
-    `${bank ? 'যার অ্যাকাউন্ট থেকে' : 'যে নম্বর থেকে'}: ${row.paidFrom}${otherNumber}\n` +
+    `${bank ? 'যার অ্যাকাউন্ট থেকে' : qr ? 'যে অ্যাপ / অ্যাকাউন্ট থেকে' : 'যে নম্বর থেকে'}: ${row.paidFrom}${otherNumber}\n` +
     `অগ্রিম হওয়ার কথা: ${tk_(row.advanceDue)}` +
     (row.previousTrxId ? `\nআগের TrxID: ${row.previousTrxId}` : '') +
     `\n\n${check} ঠিক থাকলে Status দিন "Advance received"।`;
@@ -320,7 +369,7 @@ function writeRow_(sheet, cols, rowNum, row) {
   COLUMNS.forEach(([key]) => {
     if (key in row && key !== 'balance') values[cols[key] - 1] = row[key];
   });
-  sheet.getRange(rowNum, cols.phone).setNumberFormat('@');
+  format_(sheet.getRange(rowNum, cols.phone), '@');
   sheet.getRange(rowNum, 1, 1, width).setValues([values]);
   // Balance = Price - Advance paid, as a formula so manual edits stay correct.
   sheet
@@ -364,7 +413,8 @@ function onEdit(e) {
   const firstCol = e.range.getColumn();
   const lastCol = firstCol + e.range.getNumColumns() - 1;
   const touches = (c) => c >= firstCol && c <= lastCol;
-  if (!touches(cols.status) && !touches(cols.advancePaid)) return;
+  const watched = ['status', 'advancePaid', 'trackingId', 'shipTracking', 'courier', 'courierId', 'eta'];
+  if (!watched.some((k) => touches(cols[k]))) return;
 
   const settings = readSettings_();
   const start = Math.max(2, e.range.getRow());
@@ -378,9 +428,282 @@ function onEdit(e) {
       if (status === 'Delivered' && sheet.getRange(r, cols.deliveryDate).getValue() === '') {
         sheet.getRange(r, cols.deliveryDate).setValue(new Date());
       }
+      if (sheet.getRange(r, cols.id).getValue()) statusChanged_(sheet, cols, r, status);
     }
     refreshMessage_(sheet, cols, r, settings);
   }
+}
+
+// Notes the change in Status history and, once the advance is in, makes sure
+// the order has a Tracking ID.
+function statusChanged_(sheet, cols, rowNum, status) {
+  const history = sheet.getRange(rowNum, cols.history);
+  const old = String(history.getValue() || '');
+  const lastLine = old.split('\n').pop() || '';
+  if (status && !lastLine.endsWith(` ${status}`)) {
+    history.setValue((old ? old + '\n' : '') + `${dayText_(new Date())} ${status}`);
+  }
+  if (TRACKED_STATUSES.indexOf(status) >= 0 && !sheet.getRange(rowNum, cols.trackingId).getValue()) {
+    sheet.getRange(rowNum, cols.trackingId).setValue(newTrackingId_(sheet, cols));
+  }
+}
+
+// 8 characters without look-alikes (no 0/O, 1/I/L), shown as XXXX-XXXX.
+// About 850 billion possibilities, so they cannot be guessed.
+const TRACKING_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newTrackingId_(sheet, cols) {
+  const last = sheet.getLastRow();
+  const taken = last < 2 ? [] : sheet.getRange(2, cols.trackingId, last - 1, 1).getValues().map(([v]) => String(v));
+  for (;;) {
+    const hex = Utilities.getUuid().replace(/-/g, '');
+    let code = '';
+    for (let i = 0; i < 8; i++) {
+      code += TRACKING_ALPHABET[parseInt(hex.slice(i * 2, i * 2 + 2), 16) % TRACKING_ALPHABET.length];
+    }
+    const id = `${code.slice(0, 4)}-${code.slice(4)}`;
+    if (taken.indexOf(id) < 0) return id;
+  }
+}
+
+function normalizeTrackingId_(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+// dd/MM/yyyy in Dhaka time.
+function dayText_(d) {
+  return Utilities.formatDate(d, TZ, 'dd/MM/yyyy');
+}
+
+// "02/12/2026" -> that day at noon Dhaka time, or null.
+function parseDay_(text) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(text).trim());
+  return m ? new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00+06:00`) : null;
+}
+
+function trackingLink_(s, trackingId) {
+  const base = String(s['Website address'] || '').replace(/\/+$/, '');
+  return base && trackingId ? `${base}/track/?t=${normalizeTrackingId_(trackingId)}` : '';
+}
+
+/* ------------------------------------------------------------------ */
+/* Online payment (SSLCommerz). The website checks every payment with  */
+/* SSLCommerz's validation API before it sends onlinePaid, so a paid   */
+/* order is confirmed here without anyone checking a TrxID.            */
+/* ------------------------------------------------------------------ */
+
+// What the website needs to start a payment: the amount comes from here,
+// never from the browser.
+function paymentOrder_(orderId) {
+  const found = findOrderRow_(orderId);
+  if (!found) return { ok: false, error: 'not_found' };
+  const get = found.get;
+  return {
+    ok: true,
+    order: {
+      id: String(get('id')),
+      status: String(get('status')),
+      advanceDue: Number(get('advanceDue')) || 0,
+      advancePaid: Number(get('advancePaid')) || 0,
+      price: Number(get('price')) || 0,
+      customer: str_(get('customer')),
+      phone: String(get('phone')),
+      address: str_(get('address')),
+      kit: str_(get('kit')),
+      quantity: Number(get('quantity')) || 1,
+      trackingId: str_(get('trackingId')) || null,
+    },
+  };
+}
+
+function findOrderRow_(orderId) {
+  if (!/^KB-[A-Z0-9-]{4,20}$/.test(String(orderId || ''))) return null;
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const last = sheet.getLastRow();
+  if (last < 2) return null;
+  const index = sheet.getRange(2, cols.id, last - 1, 1).getValues().findIndex(([id]) => id === orderId);
+  if (index < 0) return null;
+  const rowNum = index + 2;
+  const values = sheet.getRange(rowNum, 1, 1, sheet.getLastColumn()).getValues()[0];
+  return { sheet: sheet, cols: cols, rowNum: rowNum, get: (key) => values[cols[key] - 1] };
+}
+
+// p: { orderId, tranId, valId, amount, bankTranId, cardType, risky }
+function handleOnlinePaid_(p) {
+  if (!p || !/^[A-Za-z0-9-]{6,30}$/.test(String(p.tranId || '')) || !(Number(p.amount) > 0)) {
+    return json_({ ok: false, error: 'bad_payment' });
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return json_({ ok: false, error: 'busy' });
+  let result;
+  try {
+    result = saveOnlinePayment_(p);
+  } catch (err) {
+    console.error('saveOnlinePayment_ failed', err);
+    return json_({ ok: false, error: 'save_failed' });
+  } finally {
+    lock.releaseLock();
+  }
+  if (result.error) return json_({ ok: false, error: result.error });
+  if (!result.repeat) notifyOnlinePayment_(result);
+  return json_({ ok: true, repeat: result.repeat, confirmed: result.confirmed, trackingId: result.trackingId });
+}
+
+function saveOnlinePayment_(p) {
+  const found = findOrderRow_(p.orderId);
+  if (!found) return { error: 'not_found' };
+  const { sheet, cols, rowNum, get } = found;
+  const tranId = String(p.tranId);
+  // SSLCommerz tells both the customer's browser and the IPN: the second one is a repeat.
+  if (String(get('trxId')) === tranId) {
+    return { repeat: true, confirmed: get('status') !== 'Pre-order', trackingId: str_(get('trackingId')) || null };
+  }
+
+  const amount = Math.round(Number(p.amount));
+  const status = String(get('status'));
+  const due = Number(get('advanceDue')) || 0;
+  const notes = String(get('notes') || '');
+  const extra = [`SSLCommerz val_id ${str_(p.valId)}`, p.bankTranId ? `bank ${str_(p.bankTranId)}` : ''].filter(Boolean).join(', ');
+
+  format_(sheet.getRange(rowNum, cols.trxId), '@').setValue(tranId);
+  format_(sheet.getRange(rowNum, cols.paidFrom), '@').setValue(`Online: ${str_(p.cardType) || 'SSLCommerz'}`.slice(0, 80));
+  sheet.getRange(rowNum, cols.claimedAt).setValue(new Date());
+
+  // Confirm only a normal payment for an order still waiting for its advance.
+  // Anything else is saved and flagged for Shakil.
+  let problem = '';
+  if (status === 'Cancelled') problem = 'অর্ডারটি বাতিল ছিল: টাকা ফেরত দিতে হবে';
+  else if (status !== 'Pre-order') problem = `স্ট্যাটাস আগেই ${status} ছিল: দুবার পেমেন্ট হয়েছে কিনা দেখুন`;
+  else if (p.risky) problem = 'SSLCommerz এটিকে ঝুঁকিপূর্ণ বলেছে: SSLCommerz প্যানেলে দেখে তবে নিশ্চিত করুন';
+  else if (amount < due) problem = `অগ্রিম ${tk_(due)} হওয়ার কথা, এসেছে ${tk_(amount)}`;
+
+  sheet.getRange(rowNum, cols.notes).setValue(
+    `${notes ? notes + ' | ' : ''}অনলাইন পেমেন্ট ${tk_(amount)} (${extra})${problem ? ' | যাচাই করুন: ' + problem : ''}`,
+  );
+
+  let confirmed = false;
+  if (!problem) {
+    sheet.getRange(rowNum, cols.advancePaid).setValue(amount);
+    sheet.getRange(rowNum, cols.status).setValue('Advance received');
+    statusChanged_(sheet, cols, rowNum, 'Advance received');
+    confirmed = true;
+  }
+  refreshMessage_(sheet, cols, rowNum, readSettings_());
+  const trackingId = str_(sheet.getRange(rowNum, cols.trackingId).getValue()) || null;
+  return {
+    repeat: false,
+    confirmed: confirmed,
+    problem: problem,
+    trackingId: trackingId,
+    rowNum: rowNum,
+    id: p.orderId,
+    customer: str_(get('customer')),
+    phone: String(get('phone')),
+    amount: amount,
+    tranId: tranId,
+    cardType: str_(p.cardType),
+    message: sheet.getRange(rowNum, cols.message).getValue(),
+  };
+}
+
+function notifyOnlinePayment_(r) {
+  const url = rowUrl_(r.rowNum);
+  const wa = r.message ? waLink_(r.phone, r.message) : '';
+  const text =
+    `অর্ডার নম্বর: ${r.id}\n` +
+    `নাম: ${r.customer}\n` +
+    `পেমেন্ট: ${tk_(r.amount)} (${r.cardType || 'SSLCommerz'})\n` +
+    `SSLCommerz tran_id: ${r.tranId}` +
+    (r.confirmed ? `\nট্র্যাকিং আইডি: ${r.trackingId}` : `\n\nযাচাই করুন: ${r.problem}`);
+  const head = r.confirmed ? 'অনলাইন পেমেন্ট পাওয়া গেছে, অর্ডার নিশ্চিত' : 'অনলাইন পেমেন্ট এসেছে, যাচাই দরকার';
+  sendAlertEmail_(
+    `${r.confirmed ? '✅' : '⚠️'} ${head}: ${r.id}`,
+    `${head}।\n\n${text}\n\n` +
+      (r.confirmed ? `গ্রাহককে পাঠানোর মেসেজ (খসড়া):\n----------\n${r.message}\n----------\n\nWhatsApp-এ পাঠাতে: ${wa}\n\n` : '') +
+      `শিটে দেখুন: ${url}`,
+  );
+  sendTelegram_(`${r.confirmed ? '✅' : '⚠️'} ${head}\n\n${text}\n\nশিট: ${url}`);
+  sendAgentEvent_({
+    event: r.confirmed ? 'payment.confirmed' : 'payment.needs_check',
+    payment: { orderId: r.id, amount: r.amount, method: r.cardType, tranId: r.tranId, trackingId: r.trackingId, problem: r.problem || null },
+    note: r.confirmed ? 'Verified with SSLCommerz. Status set to Advance received.' : 'Paid online but not confirmed: a person must check.',
+    customerMessageDraft: r.confirmed ? r.message : null,
+    whatsappLink: r.confirmed ? wa : null,
+    sheetUrl: url,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Tracking page (the website asks with a Tracking ID)                */
+/* Only what the customer needs: no name, phone or address.           */
+/* ------------------------------------------------------------------ */
+
+function trackOrder_(rawId) {
+  const wanted = normalizeTrackingId_(rawId);
+  if (wanted.length !== 8) return { ok: false, error: 'not_found' };
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const last = sheet.getLastRow();
+  if (last < 2) return { ok: false, error: 'not_found' };
+  const ids = sheet.getRange(2, cols.trackingId, last - 1, 1).getValues();
+  const index = ids.findIndex(([v]) => normalizeTrackingId_(v) === wanted);
+  if (index < 0) return { ok: false, error: 'not_found' };
+  const values = sheet.getRange(index + 2, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const get = (key) => values[cols[key] - 1];
+
+  const history = String(get('history') || '')
+    .split('\n')
+    .map((line) => {
+      const day = parseDay_(line.slice(0, 10));
+      return day ? { status: line.slice(11).trim(), date: day.toISOString() } : null;
+    })
+    .filter(Boolean);
+
+  const status = String(get('status'));
+  const price = Number(get('price')) || 0;
+  const paid = Number(get('advancePaid')) || 0;
+  const delivered = isDate_(get('deliveryDate')) ? get('deliveryDate') : null;
+  const courier = str_(get('courier'));
+
+  return {
+    ok: true,
+    order: {
+      orderId: String(get('id')),
+      trackingId: String(get('trackingId')),
+      kit: String(get('kit')),
+      quantity: Number(get('quantity')) || 1,
+      status: status,
+      history: history,
+      price: price,
+      advancePaid: paid,
+      balance: Math.max(0, price - paid),
+      eta: status === 'Cancelled' || delivered ? null : estimate_(get, history, readSettings_()),
+      deliveredAt: delivered ? delivered.toISOString() : null,
+      shipTracking: str_(get('shipTracking')) || null,
+      courier: COURIERS.indexOf(courier) >= 0 ? courier : null,
+      courierId: str_(get('courierId')) || null,
+    },
+  };
+}
+
+// Estimated delivery: the date Shakil typed, or the advance date + Delivery days.
+// { from, to, typed } as ISO dates. null once the window is over (the page then
+// says "we will let you know").
+function estimate_(get, history, s) {
+  const typed = get('eta');
+  if (isDate_(typed)) return { from: typed.toISOString(), to: typed.toISOString(), typed: true };
+  const advance = history.find((h) => h.status === 'Advance received');
+  const start = advance ? new Date(advance.date) : isDate_(get('date')) ? get('date') : null;
+  if (!start) return null;
+  const day = 24 * 60 * 60 * 1000;
+  const from = new Date(start.getTime() + (Number(s['Delivery days min']) || 10) * day);
+  const to = new Date(start.getTime() + (Number(s['Delivery days max']) || 14) * day);
+  if (to.getTime() < Date.now() - day) return null;
+  return { from: from.toISOString(), to: to.toISOString(), typed: false };
+}
+
+function isDate_(v) {
+  return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime());
 }
 
 // Rewrites the message draft and WhatsApp link for the row's current status.
@@ -413,6 +736,12 @@ function buildMessage_(o, s) {
   const id = o.id;
   const paid = Number(o.advancePaid) || 0;
   const balance = Math.max(0, (Number(o.price) || 0) - paid);
+  // Tracking ID and link, on every message once the advance is in.
+  const link = trackingLink_(s, o.trackingId);
+  const track = o.trackingId
+    ? `\n\nট্র্যাকিং আইডি: ${o.trackingId}` + (link ? `\nঅর্ডার কোথায় আছে দেখুন: ${link}` : '')
+    : '';
+  const courier = o.courier && o.courierId ? `\nকুরিয়ার: ${o.courier}, ট্র্যাকিং নম্বর ${o.courierId}` : '';
 
   switch (o.status) {
     case 'Pre-order':
@@ -432,19 +761,22 @@ function buildMessage_(o, s) {
         hi +
         `আপনার অগ্রিম ${tk_(paid || o.advanceDue)} পেয়েছি। অর্ডার ${id} নিশ্চিত হয়েছে।\n` +
         `${days} দিনের মধ্যে কিট পৌঁছে যাবে। প্রতিটি ধাপে আপনাকে জানাব।` +
+        track +
         sign
       );
     case 'Ordered from supplier':
-      return hi + `অর্ডার ${id}: আপনার কিটটি সরবরাহকারীর কাছে অর্ডার করা হয়েছে। পরের আপডেট শীঘ্রই জানাব।` + sign;
+      return hi + `অর্ডার ${id}: আপনার কিটটি সরবরাহকারীর কাছে অর্ডার করা হয়েছে। পরের আপডেট শীঘ্রই জানাব।` + track + sign;
     case 'In transit':
-      return hi + `অর্ডার ${id}: আপনার কিটটি বাংলাদেশের পথে রওনা হয়েছে।` + sign;
+      return hi + `অর্ডার ${id}: আপনার কিটটি বাংলাদেশের পথে রওনা হয়েছে।` + track + sign;
     case 'Customs':
-      return hi + `অর্ডার ${id}: আপনার কিটটি এখন কাস্টমসে আছে। ছাড় পেলেই ডেলিভারির ব্যবস্থা করা হবে।` + sign;
+      return hi + `অর্ডার ${id}: আপনার কিটটি এখন কাস্টমসে আছে। ছাড় পেলেই ডেলিভারির ব্যবস্থা করা হবে।` + track + sign;
     case 'Out for delivery':
       return (
         hi +
-        `অর্ডার ${id}: আপনার কিটটি ডেলিভারির জন্য বের হয়েছে।` +
-        (balance > 0 ? `\nবাকি টাকা: ${tk_(balance)}` : '') +
+        `অর্ডার ${id}: আপনার কিটটি কুরিয়ারে পাঠানো হয়েছে, শীঘ্রই আপনার ঠিকানায় পৌঁছাবে।` +
+        courier +
+        (balance > 0 ? `\nবাকি টাকা ${tk_(balance)} ডেলিভারির সময় কুরিয়ারকে দেবেন।` : '') +
+        track +
         sign
       );
     case 'Delivered':
@@ -482,8 +814,8 @@ function formatPricesSheet_(sheet) {
   sheet.setFrozenRows(1);
   sheet.setColumnWidth(1, 80).setColumnWidth(2, 380).setColumnWidth(3, 110).setColumnWidth(4, 260);
   const rows = Math.max(1, sheet.getMaxRows() - 1);
-  sheet.getRange(2, 1, rows, 1).setNumberFormat('@');
-  sheet.getRange(2, 3, rows, 1).setNumberFormat('#,##0').setDataValidation(
+  format_(sheet.getRange(2, 1, rows, 1), '@');
+  validate_(format_(sheet.getRange(2, 3, rows, 1), '#,##0'),
     SpreadsheetApp.newDataValidation()
       .requireNumberGreaterThan(0)
       .setAllowInvalid(false)
@@ -519,7 +851,7 @@ function readPrices_(kits) {
     if (lock.tryLock(10000)) {
       try {
         const start = sheet.getLastRow() + 1;
-        sheet.getRange(start, 1, missing.length, 1).setNumberFormat('@');
+        format_(sheet.getRange(start, 1, missing.length, 1), '@');
         sheet.getRange(start, 1, missing.length, PRICE_HEADERS.length).setValues(missing);
       } finally {
         lock.releaseLock();
@@ -543,6 +875,9 @@ function paymentInfo_(s) {
   Object.keys(WALLET_SETTING).forEach((key) => (out[key] = { number: val(WALLET_SETTING[key]) }));
   out.bank = {};
   BANK_FIELDS.forEach(([key, name]) => (out.bank[key] = val(name)));
+  // Line breaks from copy-paste are removed (names inside can have spaces); the website checks the rest.
+  const qr = val(QR_SETTING);
+  out.qr = { payload: qr ? qr.replace(/[\r\n\t]/g, '').trim() : null };
   return out;
 }
 
@@ -553,6 +888,18 @@ function paymentLine_(o, s) {
     const lines = BANK_FIELDS.filter(([, name]) => s[name]).map(([, name, bn]) => `${bn}: ${s[name]}`);
     const details = lines.length ? lines.join('\n') : '[ব্যাংকের তথ্য লিখুন]';
     return `এই ব্যাংক অ্যাকাউন্টে ${amount} পাঠান:\n${details}\nরেফারেন্সে অর্ডার নম্বর ${o.id} লিখুন।\n`;
+  }
+  if (label === ONLINE_LABEL) {
+    return (
+      `অগ্রিম ${amount} এখনো পাওয়া যায়নি। ওয়েবসাইটের ধন্যবাদ পাতায় "পেমেন্ট করুন" বোতামে চাপ দিয়ে বিকাশ, নগদ, রকেট বা কার্ডে পে করতে পারেন। ` +
+      `সমস্যা হলে এই মেসেজের উত্তরে জানান।\n`
+    );
+  }
+  if (label === QR_LABEL) {
+    return (
+      `অর্ডারের পর ওয়েবসাইটে যে বাংলা QR দেখানো হয়েছে, সেটি বিকাশ, নগদ, রকেট বা যেকোনো ব্যাংক অ্যাপ দিয়ে স্ক্যান করে ${amount} পে করুন। ` +
+      `QR-টি না পেলে এই মেসেজের উত্তরে জানান, আমরা পাঠিয়ে দেব।\n`
+    );
   }
   const method = Object.keys(PAYMENT_LABELS).find((k) => PAYMENT_LABELS[k] === label);
   const number = s[WALLET_SETTING[method]] || '[নম্বর লিখুন]';
@@ -670,6 +1017,7 @@ function onOpen() {
     .addItem('Refresh message for selected rows', 'refreshSelectedMessages')
     .addItem('Check payment details', 'checkPaymentDetails')
     .addItem('Check prices', 'checkPrices')
+    .addItem('Book courier for selected rows', 'bookCourier')
     .addSeparator()
     .addItem('Show website secret', 'showWebhookSecret')
     .addToUi();
@@ -696,22 +1044,28 @@ function setupSheet() {
   COLUMNS.forEach(([key, , width]) => orders.setColumnWidth(cols[key], width));
   const rows = orders.getMaxRows() - 1;
   const col = (key) => orders.getRange(2, cols[key], rows, 1);
-  col('date').setNumberFormat('dd/mm/yyyy hh:mm');
-  col('deliveryDate').setNumberFormat('dd/mm/yyyy');
-  col('phone').setNumberFormat('@');
-  col('paidFrom').setNumberFormat('@');
-  col('trxId').setNumberFormat('@');
-  col('claimedAt').setNumberFormat('dd/mm/yyyy hh:mm');
-  ['price', 'advancePaid', 'balance', 'advanceDue'].forEach((k) => col(k).setNumberFormat('#,##0'));
+  format_(col('date'), 'dd/mm/yyyy hh:mm');
+  format_(col('deliveryDate'), 'dd/mm/yyyy');
+  format_(col('phone'), '@');
+  format_(col('paidFrom'), '@');
+  format_(col('trxId'), '@');
+  format_(col('claimedAt'), 'dd/mm/yyyy hh:mm');
+  ['trackingId', 'supplierOrder', 'shipTracking', 'courierId', 'history'].forEach((k) => format_(col(k), '@'));
+  format_(col('eta'), 'dd/mm/yyyy');
+  ['price', 'advancePaid', 'balance', 'advanceDue'].forEach((k) => format_(col(k), '#,##0'));
   // One line per order: long text is cut off in the cell (click it to read all of it).
   orders.getRange(2, 1, rows, orders.getLastColumn())
     .setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP)
     .setVerticalAlignment('middle');
   if (orders.getLastRow() > 1) orders.setRowHeightsForced(2, orders.getLastRow() - 1, 24);
-  col('status').setDataValidation(
+  validate_(col('status'),
     SpreadsheetApp.newDataValidation().requireValueInList(STATUSES, true).setAllowInvalid(false).build(),
   );
-  col('deliveryDate').setDataValidation(SpreadsheetApp.newDataValidation().requireDate().build());
+  validate_(col('deliveryDate'), SpreadsheetApp.newDataValidation().requireDate().build());
+  validate_(col('eta'), SpreadsheetApp.newDataValidation().requireDate().build());
+  validate_(col('courier'),
+    SpreadsheetApp.newDataValidation().requireValueInList(COURIERS, true).setAllowInvalid(false).build(),
+  );
 
   const colors = {
     'Pre-order': '#fff3e0',
@@ -748,7 +1102,7 @@ function setupSheet() {
     settings
       .getRange(2, 1, SETTINGS.length, 3)
       .setValues(SETTINGS.map(([k, v, h]) => [k, k === 'Alert email' ? owner : v, h]));
-    settings.getRange(2, 2, SETTINGS.length, 1).setNumberFormat('@');
+    format_(settings.getRange(2, 2, SETTINGS.length, 1), '@');
     settings.setColumnWidth(1, 170).setColumnWidth(2, 260).setColumnWidth(3, 360);
     settings.setFrozenRows(1);
   } else {
@@ -756,7 +1110,7 @@ function setupSheet() {
     const keys = settings.getRange(1, 1, settings.getLastRow(), 1).getValues().map(([k]) => k);
     SETTINGS.filter(([k]) => keys.indexOf(k) < 0).forEach((s) => {
       const r = settings.getLastRow() + 1;
-      settings.getRange(r, 2).setNumberFormat('@');
+      format_(settings.getRange(r, 2), '@');
       settings.getRange(r, 1, 1, 3).setValues([s]);
     });
   }
@@ -811,7 +1165,7 @@ function buildSummary_(summary, cols) {
     ],
   ];
   summary.getRange(m + 1, 1, money.length, 2).setFormulas(money.map(([label, f]) => [`="${label}"`, f]));
-  summary.getRange(m + 1, 2, money.length, 1).setNumberFormat('#,##0');
+  format_(summary.getRange(m + 1, 2, money.length, 1), '#,##0');
 
   const k = m + money.length + 2;
   summary.getRange(k, 1).setValue('Kits to order from supplier (status: Advance received)');
@@ -885,11 +1239,269 @@ function paymentDetailsReport_() {
       ? `– ${name}: empty (row ${i + 2}, column B). The website says "we will call you".`
       : `✓ ${name}: ${value}`;
   });
+  lines.push(qrReport_(rows));
   const old = rows.findIndex(([k]) => String(k).trim() === 'Bank details');
   if (old >= 0 && rows[old][1] !== '') {
     lines.push(`\n"Bank details" (row ${old + 2}) is no longer used. Move its parts into the Bank rows above, then delete it.`);
   }
   return `Payment details the website will show:\n\n${lines.join('\n')}`;
+}
+
+// The Bangla QR line of Check payment details. The website offers Bangla QR
+// only when this says ✓; its own check is in src/lib/bangla-qr.ts.
+function qrReport_(rows) {
+  const i = rows.findIndex(([k]) => String(k).trim() === QR_SETTING);
+  if (i < 0) return `✗ ${QR_SETTING}: no such row. Run KitBaaz > Set up sheet to add it.`;
+  const text = String(rows[i][1] == null ? '' : rows[i][1]).replace(/[\r\n\t]/g, '').trim();
+  if (!text) return `– ${QR_SETTING}: empty (row ${i + 2}). The website does not offer Bangla QR.`;
+  const qr = parseQr_(text);
+  const where = `(row ${i + 2}). The website does not offer Bangla QR until this is fixed.`;
+  if (!qr) return `✗ ${QR_SETTING}: this is not QR payment text; it should start with 000201 ${where}`;
+  if (!qr.crcOk) return `✗ ${QR_SETTING}: some characters are missing or changed. Copy the whole text again ${where}`;
+  if (qr.fields['58'] !== 'BD') return `✗ ${QR_SETTING}: this QR is not for Bangladesh ${where}`;
+  return `✓ ${QR_SETTING}: pays to ${qr.fields['59'] || '(no name in QR)'}${qr.fields['60'] ? ', ' + qr.fields['60'] : ''}`;
+}
+
+// Reads EMV QR text: { fields: { id: value }, crcOk }, or null if it is not QR text.
+function parseQr_(text) {
+  const fields = {};
+  let i = 0;
+  while (i < text.length) {
+    const id = text.slice(i, i + 2);
+    const lenText = text.slice(i + 2, i + 4);
+    if (!/^\d\d$/.test(id) || !/^\d\d$/.test(lenText)) return null;
+    const value = text.slice(i + 4, i + 4 + Number(lenText));
+    if (value.length !== Number(lenText)) return null;
+    fields[id] = value;
+    i += 4 + value.length;
+  }
+  if (fields['00'] !== '01' || !/^63[0-9]{2}[0-9A-Fa-f]{4}$/.test(text.slice(-8))) return null;
+  return { fields: fields, crcOk: crc16_(text.slice(0, -4)) === text.slice(-4).toUpperCase() };
+}
+
+// CRC-16/CCITT-FALSE over the UTF-8 bytes of text, as 4 hex digits.
+function crc16_(text) {
+  const bytes = unescape(encodeURIComponent(text));
+  let crc = 0xffff;
+  for (let b = 0; b < bytes.length; b++) {
+    crc ^= bytes.charCodeAt(b) << 8;
+    for (let k = 0; k < 8; k++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return ('000' + crc.toString(16).toUpperCase()).slice(-4);
+}
+
+/* ------------------------------------------------------------------ */
+/* Courier booking (KitBaaz > Book courier for selected rows)         */
+/* Sends name, phone, address and the balance to collect (COD) to     */
+/* Steadfast, Pathao or RedX. Keys are Script properties, see README. */
+/* ------------------------------------------------------------------ */
+
+function bookCourier() {
+  const ui = SpreadsheetApp.getUi();
+  const sheet = SpreadsheetApp.getActiveSheet();
+  if (sheet.getName() !== SHEETS.orders) return alert_('Open the Orders tab and select the rows to send first.');
+  const range = sheet.getActiveRange();
+  const rows = [];
+  for (let r = Math.max(2, range.getRow()); r < range.getRow() + range.getNumRows(); r++) rows.push(r);
+  const plan = planBooking_(rows);
+  if (!plan.ready.length) return alert_(plan.skipped.join('\n') || 'Nothing to book.');
+
+  const lines = plan.ready.map((b) => `${b.id}: ${b.customer}, ${b.courier}, collect Tk ${b.cod}`);
+  const answer = ui.alert(
+    'Book courier?',
+    `${lines.join('\n')}${plan.skipped.length ? `\n\nSkipped:\n${plan.skipped.join('\n')}` : ''}\n\n` +
+      'This creates real parcels with the courier.',
+    ui.ButtonSet.YES_NO,
+  );
+  if (answer !== ui.Button.YES) return;
+  alert_(bookRows_(plan.ready).join('\n'));
+}
+
+// Which selected rows can be booked, and why the others cannot.
+function planBooking_(rowNums) {
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const s = readSettings_();
+  const ready = [];
+  const skipped = [];
+  rowNums.forEach((r) => {
+    const values = sheet.getRange(r, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const get = (key) => values[cols[key] - 1];
+    const id = str_(get('id'));
+    if (!id) return;
+    const status = String(get('status'));
+    if (TRACKED_STATUSES.indexOf(status) < 0 || status === 'Delivered' || status === 'Review asked') {
+      return skipped.push(`${id}: status is ${status || 'empty'}`);
+    }
+    if (str_(get('courierId'))) return skipped.push(`${id}: already booked (${get('courier')} ${get('courierId')})`);
+    const courier = str_(get('courier')) || str_(s['Default courier']);
+    if (COURIERS.indexOf(courier) < 0) return skipped.push(`${id}: Courier must be Steadfast, Pathao or RedX`);
+    const price = Number(get('price')) || 0;
+    ready.push({
+      rowNum: r,
+      id: id,
+      customer: str_(get('customer')),
+      phone: String(get('phone')),
+      address: str_(get('address')),
+      quantity: Number(get('quantity')) || 1,
+      kit: str_(get('kit')),
+      courier: courier,
+      cod: Math.max(0, price - (Number(get('advancePaid')) || 0)),
+      price: price,
+      weight: Number(s['Parcel weight (kg)']) || 1,
+    });
+  });
+  return { ready: ready, skipped: skipped };
+}
+
+// Books each parcel, saves Courier + Courier tracking ID, sets Out for delivery.
+// Returns one result line per row.
+function bookRows_(bookings) {
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const settings = readSettings_();
+  return bookings.map((b) => {
+    let result;
+    try {
+      result = COURIER_API_[b.courier](b);
+    } catch (err) {
+      console.error('Courier booking failed', b.id, err);
+      result = { error: String(err && err.message ? err.message : err) };
+    }
+    if (!result.id) return `✗ ${b.id}: ${b.courier} refused: ${result.error}`;
+    sheet.getRange(b.rowNum, cols.courier).setValue(b.courier);
+    format_(sheet.getRange(b.rowNum, cols.courierId), '@').setValue(result.id);
+    sheet.getRange(b.rowNum, cols.status).setValue('Out for delivery');
+    statusChanged_(sheet, cols, b.rowNum, 'Out for delivery');
+    refreshMessage_(sheet, cols, b.rowNum, settings);
+    return `✓ ${b.id}: ${b.courier} ${result.id}. Status set to Out for delivery; send the new draft.`;
+  });
+}
+
+const COURIER_API_ = {
+  // Steadfast (Packzy). Errors come back as HTTP 200 with status 400 in the body.
+  // invoice must be unique, so booking the same order twice is refused, not doubled.
+  Steadfast: (b) => {
+    const key = prop_('STEADFAST_API_KEY');
+    const secret = prop_('STEADFAST_SECRET_KEY');
+    if (!key || !secret) return { error: 'set STEADFAST_API_KEY and STEADFAST_SECRET_KEY in Script properties' };
+    const res = callJson_('post', 'https://portal.packzy.com/api/v1/create_order', { 'Api-Key': key, 'Secret-Key': secret }, {
+      invoice: b.id,
+      recipient_name: b.customer.slice(0, 100),
+      recipient_phone: b.phone,
+      recipient_address: b.address.slice(0, 490),
+      cod_amount: b.cod,
+      item_description: `${b.kit} x ${b.quantity}`.slice(0, 200),
+      note: `KitBaaz order ${b.id}`,
+    });
+    const c = res.body && res.body.consignment;
+    if (res.body && Number(res.body.status) === 200 && c && c.tracking_code) return { id: String(c.tracking_code) };
+    return { error: apiError_(res) };
+  },
+
+  // Pathao: city / zone are worked out from the address, so they are not sent.
+  Pathao: (b) => {
+    const store = prop_('PATHAO_STORE_ID');
+    if (!store) return { error: 'set PATHAO_STORE_ID in Script properties' };
+    const body = {
+      store_id: Number(store),
+      merchant_order_id: b.id,
+      recipient_name: b.customer.slice(0, 100),
+      recipient_phone: b.phone,
+      recipient_address: b.address.slice(0, 220),
+      delivery_type: 48, // normal delivery
+      item_type: 2, // parcel
+      item_quantity: b.quantity,
+      item_weight: Math.min(10, Math.max(0.5, b.weight * b.quantity)),
+      amount_to_collect: b.cod,
+      item_description: `${b.kit}`.slice(0, 200),
+    };
+    let res = callJson_('post', `${pathaoBase_()}/aladdin/api/v1/orders`, { Authorization: `Bearer ${pathaoToken_(false)}` }, body);
+    if (res.code === 401) {
+      res = callJson_('post', `${pathaoBase_()}/aladdin/api/v1/orders`, { Authorization: `Bearer ${pathaoToken_(true)}` }, body);
+    }
+    const d = res.body && res.body.data;
+    if (res.code === 200 && d && d.consignment_id) return { id: String(d.consignment_id) };
+    return { error: apiError_(res) };
+  },
+
+  // RedX: delivery area is left out (worked out from the address). If RedX
+  // refuses without it, book that parcel in the RedX app instead.
+  RedX: (b) => {
+    const token = prop_('REDX_API_TOKEN');
+    if (!token) return { error: 'set REDX_API_TOKEN in Script properties' };
+    const base = prop_('REDX_SANDBOX') === 'true' ? 'https://sandbox.redx.com.bd/v1.0.0-beta' : 'https://openapi.redx.com.bd/v1.0.0-beta';
+    const res = callJson_('post', `${base}/parcel`, { 'API-ACCESS-TOKEN': `Bearer ${token}` }, {
+      customer_name: b.customer,
+      customer_phone: b.phone,
+      customer_address: b.address,
+      merchant_invoice_id: b.id,
+      cash_collection_amount: String(b.cod),
+      parcel_weight: String(Math.round(b.weight * b.quantity * 1000)), // grams
+      value: String(b.price),
+      instruction: `KitBaaz order ${b.id}`,
+    });
+    if (res.code >= 200 && res.code < 300 && res.body && res.body.tracking_id) return { id: String(res.body.tracking_id) };
+    return { error: apiError_(res) };
+  },
+};
+
+function pathaoBase_() {
+  return prop_('PATHAO_SANDBOX') === 'true' ? 'https://courier-api-sandbox.pathao.com' : 'https://api-hermes.pathao.com';
+}
+
+// Pathao access tokens last 5 days; one is kept in Script properties and
+// renewed a day early (or at once, after a 401).
+function pathaoToken_(force) {
+  const props = PropertiesService.getScriptProperties();
+  const saved = props.getProperty('PATHAO_TOKEN');
+  const until = Number(props.getProperty('PATHAO_TOKEN_UNTIL') || 0);
+  if (!force && saved && Date.now() < until) return saved;
+  const need = ['PATHAO_CLIENT_ID', 'PATHAO_CLIENT_SECRET', 'PATHAO_USERNAME', 'PATHAO_PASSWORD'];
+  const missing = need.filter((k) => !prop_(k));
+  if (missing.length) throw new Error(`set ${missing.join(', ')} in Script properties`);
+  const res = callJson_('post', `${pathaoBase_()}/aladdin/api/v1/issue-token`, {}, {
+    client_id: prop_('PATHAO_CLIENT_ID'),
+    client_secret: prop_('PATHAO_CLIENT_SECRET'),
+    grant_type: 'password',
+    username: prop_('PATHAO_USERNAME'),
+    password: prop_('PATHAO_PASSWORD'),
+  });
+  const token = res.body && res.body.access_token;
+  if (!token) throw new Error(`Pathao login failed: ${apiError_(res)}`);
+  const seconds = Number(res.body.expires_in) || 432000;
+  props.setProperty('PATHAO_TOKEN', token);
+  props.setProperty('PATHAO_TOKEN_UNTIL', String(Date.now() + Math.max(60, seconds - 86400) * 1000));
+  return token;
+}
+
+function callJson_(method, url, headers, body) {
+  const res = UrlFetchApp.fetch(url, {
+    method: method,
+    contentType: 'application/json',
+    headers: Object.assign({ Accept: 'application/json' }, headers),
+    payload: JSON.stringify(body),
+    muteHttpExceptions: true,
+  });
+  let parsed = null;
+  try {
+    parsed = JSON.parse(res.getContentText());
+  } catch (err) {
+    parsed = null;
+  }
+  return { code: res.getResponseCode(), body: parsed, text: res.getContentText() };
+}
+
+// The courier's own error words, shortened, for the result box.
+function apiError_(res) {
+  const b = res.body;
+  if (b && b.errors) return `${b.message || 'invalid'}: ${JSON.stringify(b.errors).slice(0, 300)}`;
+  if (b && (b.message || b.error)) return String(b.message || b.error).slice(0, 300);
+  return `HTTP ${res.code} ${String(res.text || '').slice(0, 200)}`;
+}
+
+function prop_(name) {
+  return str_(PropertiesService.getScriptProperties().getProperty(name));
 }
 
 // Lists which kits have a price the website can use, and which cells it cannot read.
@@ -936,6 +1548,31 @@ function ensureWebhookSecret_() {
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
 /* ------------------------------------------------------------------ */
+
+// Google Sheets tables ("Format as table") decide the format and dropdowns of
+// their typed columns themselves and refuse to have them set by a script.
+// Those columns are left as the table has them; any other error still stops.
+// Sheets sends changes later, so flush() makes a refusal happen here, inside the try.
+function tableSafe_(fn) {
+  try {
+    fn();
+    SpreadsheetApp.flush();
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (!/typed column|table|dropdown/i.test(msg)) throw err;
+    console.log(`Skipped (sheet table): ${msg}`);
+  }
+}
+
+function format_(range, format) {
+  tableSafe_(() => range.setNumberFormat(format));
+  return range;
+}
+
+function validate_(range, rule) {
+  tableSafe_(() => range.setDataValidation(rule));
+  return range;
+}
 
 function ordersSheet_() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.orders);

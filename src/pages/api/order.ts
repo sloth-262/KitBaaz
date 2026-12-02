@@ -7,7 +7,7 @@
 import type { APIRoute } from 'astro';
 import { TURNSTILE_SECRET_KEY } from 'astro:env/server';
 import { findOrderable, orderableProducts } from '../../data/products';
-import { getPrices } from '../../lib/site-data';
+import { getPrices, availablePayments } from '../../lib/site-data';
 import { site } from '../../data/site';
 import { validateOrder, orderTotals, type FieldErrors } from '../../lib/order';
 import { claimKey } from '../../lib/claim-key';
@@ -64,6 +64,9 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const prices = await getPrices(); // from the Sheet's Prices tab, never from the form
   const { input, errors } = validateOrder(raw, orderableProducts(prices).map((p) => p.slug));
   if (Object.keys(errors).length > 0) return fail(422, 'invalid', errors, input.kit);
+  if (!(await availablePayments()).includes(input.payment)) {
+    return fail(422, 'invalid', { payment: 'এই মাধ্যমটি এখন চালু নেই। অন্য একটি মাধ্যম বেছে নিন।' }, input.kit);
+  }
 
   const kit = findOrderable(prices, input.kit)!;
   const totals = orderTotals(kit.price, input.quantity, site.advancePercent);

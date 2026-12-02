@@ -49,7 +49,30 @@ const pageData = JSON.stringify({
           অর্ডার নিশ্চিত করতে মোট দামের {advancePct}% অগ্রিম পাঠাতে হবে। পেমেন্টের নম্বর আমরা ফোন করে জানিয়ে দেব।
         </p>
         <dl class="bank" id="bank-details" hidden></dl>
-        <p class="muted">পেমেন্টের রেফারেন্সে আপনার অর্ডার নম্বরটি লিখুন।</p>
+        <div class="paynow" id="paynow" hidden>
+          <p class="alert" id="pay-state" role="alert" hidden></p>
+          <form method="post" action="/api/pay/start" id="pay-form">
+            <input type="hidden" name="orderId" />
+            <input type="hidden" name="key" />
+            <input type="hidden" name="back" />
+            <button class="btn btn--primary btn--block" type="submit" id="pay-btn">পেমেন্ট করুন</button>
+          </form>
+          <p class="muted" id="pay-note">
+            বিকাশ, নগদ, রকেট, ভিসা / মাস্টারকার্ড বা ইন্টারনেট ব্যাংকিং দিয়ে SSLCommerz-এর নিরাপদ পাতায় পে করবেন।
+            পেমেন্ট হলেই অর্ডার নিশ্চিত হবে আর ট্র্যাকিং আইডি পাবেন।
+          </p>
+        </div>
+        <div class="qr" id="qr-box" hidden>
+          <div class="qr__code" id="qr-code" role="img" aria-label="বাংলা QR কোড"></div>
+          <p class="qr__name" id="qr-name"></p>
+          <a class="btn btn--primary btn--block" id="qr-save" download>QR ছবিটি সেভ করুন</a>
+          <ol class="qr__steps">
+            <li>ছবিটি সেভ করুন (অন্য ফোন বা কম্পিউটার থেকে এই পাতা খুললে সরাসরি স্ক্যান করতে পারেন)।</li>
+            <li>বিকাশ, নগদ, রকেট বা আপনার ব্যাংকের অ্যাপে <strong>QR স্ক্যান</strong> খুলে গ্যালারি থেকে ছবিটি বেছে নিন।</li>
+            <li>টাকার পরিমাণ <strong id="qr-amount"></strong> দেখাবে। না দেখালে পরিমাণটি নিজে লিখে দিন, তারপর পেমেন্ট শেষ করুন।</li>
+          </ol>
+        </div>
+        <p class="muted" id="pay-ref">পেমেন্টের রেফারেন্সে আপনার অর্ডার নম্বরটি লিখুন।</p>
       </div>
 
       <div class="card step claim" id="claim" hidden>
@@ -105,7 +128,10 @@ const pageData = JSON.stringify({
 
       <div class="card step">
         <h2>২. আমরা ফোন করে নিশ্চিত করব</h2>
-        <p>অগ্রিম পাওয়ার পর আমরা আপনার নম্বরে ফোন বা মেসেজ করে অর্ডার নিশ্চিত করব।</p>
+        <p>
+          অগ্রিম পাওয়ার পর আমরা আপনার নম্বরে ফোন বা মেসেজ করে অর্ডার নিশ্চিত করব, সাথে একটি
+          <strong>ট্র্যাকিং আইডি</strong> পাঠাব। সেটি দিয়ে <a href="/track/">ট্র্যাকিং পাতায়</a> দেখতে পারবেন অর্ডারটি এখন কোথায়।
+        </p>
       </div>
 
       <div class="card step">
@@ -124,6 +150,8 @@ const pageData = JSON.stringify({
 <script>
   import { formatTk, toBnDigits } from '../lib/bn';
   import { validatePaymentClaim, type ClaimErrors } from '../lib/order';
+  import { parseBanglaQr, qrForPayment } from '../lib/bangla-qr';
+  import { encode } from 'uqr';
 
   import type { PaymentInfo } from '../lib/site-data';
 
@@ -160,7 +188,7 @@ const pageData = JSON.stringify({
 
     const method = p.get('pay') ?? '';
     const pay = page.payments[method];
-    if (pay) showPaymentDetails(method, pay);
+    if (pay && method !== 'online') showPaymentDetails(method, pay);
 
     const wa = document.querySelector<HTMLAnchorElement>('#wa-link');
     if (wa && page.whatsapp) {
@@ -168,7 +196,9 @@ const pageData = JSON.stringify({
     }
 
     const key = p.get('k');
-    if (key && /^[0-9a-f]{12}$/.test(key)) setUpClaim(id, key, method);
+    const validKey = key && /^[0-9a-f]{12}$/.test(key) ? key : null;
+    if (method === 'online') setUpOnline(id, validKey);
+    else if (validKey) setUpClaim(id, validKey, method);
   }
 
   // Where to send the advance. The numbers and bank details are kept in the
@@ -184,6 +214,14 @@ const pageData = JSON.stringify({
       if (data.ok) info = data.payments;
     } catch {
       // network problem: fall back below
+    }
+
+    if (method === 'qr') {
+      const { qr } = parseBanglaQr(info?.qr?.payload);
+      if (!qr || !advance || !id) return set('#pay-how', fallback);
+      set('#pay-how', `নিচের বাংলা QR-এ ${amount}পে করুন। যেকোনো ব্যাংক বা মোবাইল ব্যাংকিং অ্যাপ দিয়ে পে করা যাবে।`);
+      showQr(qrForPayment(qr, advance, id), qr.merchantName, id);
+      return;
     }
 
     if (method === 'bank') {
@@ -216,6 +254,84 @@ const pageData = JSON.stringify({
     set('#pay-how', `${pay.labelBn} নম্বর ${number}-এ ${amount}${pay.howBn ? pay.howBn + ' ' : ''}করুন।`);
   }
 
+  // Online payment (SSLCommerz): a "Pay now" button, and what happened if the
+  // customer has just come back from SSLCommerz (?paystate=...).
+  function setUpOnline(orderId: string, key: string | null) {
+    document.querySelector<HTMLElement>('#pay-ref')!.hidden = true;
+    const box = document.querySelector<HTMLElement>('#paynow')!;
+    const form = document.querySelector<HTMLFormElement>('#pay-form')!;
+    const state = p.get('paystate') ?? '';
+    const retry = 'এখন অনলাইনে পেমেন্ট শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন, অথবা WhatsApp-এ জানান।';
+    const states: Record<string, [string, boolean]> = {
+      // [message, can pay again]
+      failed: ['পেমেন্ট সম্পন্ন হয়নি, টাকা কাটা হয়নি। আবার চেষ্টা করুন বা অন্য মাধ্যম বেছে নিন।', true],
+      cancelled: ['পেমেন্ট বাতিল করেছেন। প্রস্তুত হলে আবার চেষ্টা করুন।', true],
+      check: ['পেমেন্টের তথ্য পেয়েছি। আমরা মিলিয়ে দেখে শীঘ্রই আপনাকে জানাব, আবার পে করবেন না।', false],
+      already_paid: ['এই অর্ডারের অগ্রিম আগেই পাওয়া গেছে। ট্র্যাকিং আইডি আপনাকে পাঠানো হয়েছে।', false],
+      cancelled_order: ['এই অর্ডারটি বাতিল করা হয়েছে। প্রশ্ন থাকলে আমাদের জানান।', false],
+      bad_link: [retry, false],
+      error: [retry, true],
+      off: [retry, false],
+    };
+    const [message, canPay] = states[state] ?? ['', true];
+    const alertBox = document.querySelector<HTMLElement>('#pay-state')!;
+    alertBox.textContent = message;
+    alertBox.hidden = !message;
+
+    if (!key) {
+      set('#pay-how', 'অনলাইনে পেমেন্টের লিংক আমরা WhatsApp-এ পাঠিয়ে দেব।');
+      form.hidden = true;
+    } else {
+      set('#pay-how', advance ? `এখন অগ্রিম ${formatTk(advance)} অনলাইনে পে করুন।` : 'এখন অগ্রিম অনলাইনে পে করুন।');
+      const back = new URLSearchParams(location.search);
+      back.delete('paystate');
+      form.orderId.value = orderId;
+      form.key.value = key;
+      form.back.value = `?${back}`;
+      const button = document.querySelector<HTMLButtonElement>('#pay-btn')!;
+      if (advance) button.textContent = `${formatTk(advance)} পেমেন্ট করুন`;
+      form.hidden = !canPay;
+      form.addEventListener('submit', () => {
+        button.disabled = true;
+        button.textContent = 'পেমেন্ট পাতা খোলা হচ্ছে…';
+      });
+    }
+    document.querySelector<HTMLElement>('#pay-note')!.hidden = !canPay;
+    box.hidden = false;
+  }
+
+  // Draws the payment QR on the page and makes a PNG of it for "save image":
+  // most customers are on their phone and pay by picking the image from the
+  // gallery inside their banking app.
+  function showQr(payload: string, merchantName: string | null, orderId: string) {
+    const { data, size } = encode(payload, { ecc: 'M', border: 4 });
+    let path = '';
+    data.forEach((row, y) => row.forEach((dark, x) => dark && (path += `M${x} ${y}h1v1h-1z`)));
+    document.querySelector('#qr-code')!.innerHTML =
+      `<svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+
+    const scale = 12;
+    const label = 56;
+    const canvas = document.createElement('canvas');
+    canvas.width = size * scale;
+    canvas.height = size * scale + label;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    data.forEach((row, y) => row.forEach((dark, x) => dark && ctx.fillRect(x * scale, y * scale, scale, scale)));
+    ctx.font = '600 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${orderId} · Tk ${advance}`, canvas.width / 2, size * scale + 20);
+
+    const save = document.querySelector<HTMLAnchorElement>('#qr-save')!;
+    save.href = canvas.toDataURL('image/png');
+    save.download = `KitBaaz-${orderId}-QR.png`;
+    if (merchantName) set('#qr-name', `প্রাপক: ${merchantName}`);
+    set('#qr-amount', formatTk(advance!));
+    document.querySelector<HTMLElement>('#qr-box')!.hidden = false;
+  }
+
   // "Paid already? Enter the TrxID" box. A bank's message has no phone number
   // in it, so bank transfers ask for the reference number and the sender's
   // name and bank instead.
@@ -245,6 +361,18 @@ const pageData = JSON.stringify({
       form.paidFrom.maxLength = 80;
       form.paidFrom.placeholder = 'যেমন: রহিম উদ্দিন, ডাচ-বাংলা ব্যাংক';
       submit.textContent = submitText;
+    } else if (method === 'qr') {
+      set(
+        '#claim-intro',
+        'পেমেন্ট শেষ হলে অ্যাপে বা SMS-এ একটি ট্রানজেকশন আইডি পাবেন। সেটি আর কোন অ্যাপ ও নম্বর থেকে পে করেছেন তা দিন, আমরা মিলিয়ে দেখে অর্ডার নিশ্চিত করব।',
+      );
+      set('#trxId-label', 'ট্রানজেকশন আইডি');
+      set('#paidFrom-label', 'কোন অ্যাপ ও নম্বর / অ্যাকাউন্ট থেকে পে করেছেন');
+      form.trxId.placeholder = 'অ্যাপে বা SMS-এ পাবেন';
+      form.paidFrom.type = 'text';
+      form.paidFrom.inputMode = 'text';
+      form.paidFrom.maxLength = 80;
+      form.paidFrom.placeholder = 'যেমন: বিকাশ 01712345678';
     } else if (method === 'rocket') {
       set('#paidFrom-label', 'যে রকেট নম্বর থেকে টাকা পাঠিয়েছেন');
       form.paidFrom.placeholder = '01XXXXXXXXXX';
@@ -365,6 +493,43 @@ const pageData = JSON.stringify({
     margin: 0;
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+  .paynow {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 12px;
+  }
+  .paynow form {
+    margin: 0;
+  }
+  .qr {
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+    margin: 0 0 12px;
+    padding: 16px 14px;
+    background: var(--bg-soft);
+    border-radius: 10px;
+  }
+  .qr__code {
+    width: min(260px, 100%);
+    background: #fff;
+    border-radius: 8px;
+    line-height: 0;
+  }
+  .qr__code :global(svg) {
+    width: 100%;
+    height: auto;
+  }
+  .qr__name {
+    margin: 0;
+    font-weight: 600;
+  }
+  .qr__steps {
+    justify-self: stretch;
+    margin: 4px 0 0;
+    padding-left: 1.3em;
+    font-size: 0.92rem;
   }
   .muted {
     color: var(--ink-soft);

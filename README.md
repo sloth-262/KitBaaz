@@ -30,6 +30,8 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | Payment TrxID handler (server) | `src/pages/api/payment.ts` |
 | Talking to the Google Sheet | `src/lib/sheet.ts` |
 | Order rules (phone check, totals) | `src/lib/order.ts` |
+| Bangla QR (reads Shakil's QR, adds amount and order number) | `src/lib/bangla-qr.ts` |
+| Order tracking page | `src/pages/track.astro`, `src/lib/track.ts`, `src/lib/couriers.ts` |
 | Order sheet script + setup guide | `apps-script/` |
 | Shared layout, fonts | `src/layouts/Base.astro` |
 | Colours and base styles | `src/styles/global.css` |
@@ -40,7 +42,32 @@ Copy `.dev.vars.example` to `.dev.vars` for local development. On Cloudflare, se
 
 Without `ORDER_WEBHOOK_URL`, local test orders get a `KB-DEV-XXXX` ID and are not saved anywhere.
 
+### Online payment (SSLCommerz)
+
+Customers pay the advance on SSLCommerz's page (bKash, Nagad, Rocket, cards, internet banking).
+The site checks every payment with SSLCommerz's validation API, then the Sheet sets the order to
+`Advance received` and makes its tracking ID. No one has to check a TrxID. The option appears on the
+order form only while these are set:
+
+| Secret | Value |
+|---|---|
+| `SSLCOMMERZ_STORE_ID` | store ID from SSLCommerz |
+| `SSLCOMMERZ_STORE_PASSWORD` | store password (API password, not the panel login) |
+| `SSLCOMMERZ_SANDBOX` | `true` for a sandbox store; remove for the live store |
+
+To test: register a sandbox store at https://sandbox-gw.sslcommerz.com/register, set the three
+secrets on Cloudflare (`npx wrangler secret put NAME`), deploy, and pay with the test card
+`4111 1111 1111 1111` (expiry and CVV are shown in SSLCommerz's docs) or mobile banking OTP `111111`.
+SSLCommerz's server cannot reach `localhost`, so test the full flow on the deployed site.
+
+Files: `src/lib/sslcommerz.ts` (talks to SSLCommerz), `src/lib/online-payment.ts`, `src/pages/api/pay/`
+(start, success, fail, cancel, ipn) and `src/middleware.ts` (refuses cross-site form posts, except
+SSLCommerz's callbacks).
+
+Payments that need a person (marked risky by SSLCommerz, less than the advance due, or for an order
+that is already paid or cancelled) are saved with a note but not confirmed, and the alert email starts with ⚠️.
+
 ## Rules
 
 - Placeholder images only. No ACEBOTT images, videos or slides until Shakil confirms written permission.
-- The site records payment methods; it never takes or holds money.
+- The site never holds money. Online payments are paid to Shakil's SSLCommerz store, and Bangla QR and send-money payments go straight to his accounts.

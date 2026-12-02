@@ -14,3 +14,9 @@ ORDER_WEBHOOK_SECRET=
 #   secret key 1x0000000000000000000000000000000AA
 TURNSTILE_SECRET_KEY=
 PUBLIC_TURNSTILE_SITE_KEY=
+
+# SSLCommerz online payment (bKash, Nagad, Rocket, cards). Leave empty to switch it off.
+# Sandbox store: register at https://developer.sslcommerz.com/registration/
+SSLCOMMERZ_STORE_ID=
+SSLCOMMERZ_STORE_PASSWORD=
+SSLCOMMERZ_SANDBOX=true

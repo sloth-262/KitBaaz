@@ -4,13 +4,14 @@ import { PUBLIC_TURNSTILE_SITE_KEY } from 'astro:env/client';
 import TestPriceNote from '../components/TestPriceNote.astro';
 import { orderableProducts } from '../data/products';
 import { site, whatsappLink } from '../data/site';
-import { MAX_QUANTITY, PAYMENT_METHODS } from '../lib/order';
+import { MAX_QUANTITY } from '../lib/order';
 import { toBnDigits, formatTk } from '../lib/bn';
-import { getPrices } from '../lib/site-data';
+import { getPrices, availablePayments } from '../lib/site-data';
 
 // Rendered on each visit, so the kit list and prices follow the Sheet's Prices tab.
 export const prerender = false;
 const kits = orderableProducts(await getPrices());
+const payments = await availablePayments();
 const first = kits[0];
 const advancePct = toBnDigits(site.advancePercent);
 const days = `${toBnDigits(site.deliveryDays.min)}–${toBnDigits(site.deliveryDays.max)}`;
@@ -137,10 +138,11 @@ const wa = whatsappLink('আসসালামু আলাইকুম, প্�
                 <legend>অগ্রিম পেমেন্ট</legend>
                 <p class="field__hint">কোন মাধ্যমে {advancePct}% অগ্রিম পাঠাবেন?</p>
                 <div class="choices" role="radiogroup" aria-describedby="err-payment">
-                  {PAYMENT_METHODS.map((m, i) => (
+                  {payments.map((m, i) => (
                     <label class="choice">
                       <input type="radio" name="payment" value={m} checked={i === 0} />
                       <span>{site.payments[m].labelBn}</span>
+                      {(m === 'qr' || m === 'online') && <small class="choice__hint">{site.payments[m].howBn}</small>}
                     </label>
                   ))}
                 </div>
@@ -325,6 +327,12 @@ const wa = whatsappLink('আসসালামু আলাইকুম, প্�
   .choice:has(input:checked) {
     border-color: var(--brand);
     background: var(--bg-soft);
+  }
+  .choice__hint {
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 0.85rem;
+    color: var(--ink-soft);
   }
   .choice input {
     width: 20px;

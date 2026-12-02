@@ -6,7 +6,7 @@ import KitImage from '../../components/KitImage.astro';
 import TestPriceNote from '../../components/TestPriceNote.astro';
 import { activeProducts, advanceAmount, findOrderable } from '../../data/products';
 import { site, whatsappLink, paymentLabelsBn } from '../../data/site';
-import { getPrices } from '../../lib/site-data';
+import { getPrices, availablePayments } from '../../lib/site-data';
 import { toBnDigits, formatTk } from '../../lib/bn';
 
 export const prerender = false;
@@ -23,7 +23,7 @@ const orderHref = `/order/?kit=${kit.slug}`;
 const wa = whatsappLink(`আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code}) সম্পর্কে জানতে চাই।`);
 const priceWa = whatsappLink(`আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code})-এর দাম জানতে চাই।`);
 const canOrder = site.preorderOpen && Boolean(orderable);
-const payments = paymentLabelsBn().join(', ');
+const payments = paymentLabelsBn(await availablePayments()).join(', ');
 
 const faqs = [
   {
