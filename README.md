@@ -67,6 +67,16 @@ SSLCommerz's callbacks).
 Payments that need a person (marked risky by SSLCommerz, less than the advance due, or for an order
 that is already paid or cancelled) are saved with a note but not confirmed, and the alert email starts with ⚠️.
 
+**Safety net.** If the customer closes the browser after paying and SSLCommerz's IPN is also lost,
+the payment would never reach the Sheet. So every payment attempt is remembered in KV
+(`SITE_CACHE`, keys `pay:<tran_id>`), and every 15 minutes a cron trigger (`src/worker.ts`,
+`triggers` in `wrangler.jsonc`) asks SSLCommerz about each open attempt older than 5 minutes. A
+completed payment is recorded the normal way (verified, then sent to the Sheet, which ignores
+payments it already has), so a late one is confirmed with the usual ✅ email. Attempts are
+forgotten once recorded, after 2 hours with nothing paid, or after 24 hours if still pending.
+Files: `src/lib/payment-attempts.ts`, `src/lib/payment-sweep.ts`. Runs show in the Worker's logs as
+"Payment safety net". To run it locally: open `http://localhost:4321/cdn-cgi/handler/scheduled`.
+
 ## Rules
 
 - Placeholder images only. No ACEBOTT images, videos or slides until Shakil confirms written permission.

@@ -6,6 +6,7 @@
 import type { APIRoute } from 'astro';
 import { verifyPayment, type VerifiedPayment } from './sslcommerz';
 import { postToSheet } from './sheet';
+import { forgetAttempt } from './payment-attempts';
 
 export type RecordResult =
   | { ok: true; payment: VerifiedPayment; confirmed: boolean; trackingId: string | null }
@@ -19,6 +20,8 @@ export async function recordPayment(valId: string): Promise<RecordResult> {
     console.error('Sheet did not record the online payment', payment, reply.error);
     return { ok: false, reason: 'sheet' };
   }
+  // The Sheet has it now: the safety net no longer needs to look for it.
+  await forgetAttempt(payment.tranId).catch((err) => console.error('Could not forget payment attempt', err));
   return {
     ok: true,
     payment,

@@ -135,3 +135,27 @@ export async function verifyPayment(valId: string): Promise<VerifiedPayment | nu
     risky: v.risk_level === '1',
   };
 }
+
+export type FoundPayment = { valId: string; status: string };
+
+// Asks SSLCommerz for every payment made with this tran_id (the safety net,
+// payment-sweep.ts). Statuses include VALID, VALIDATED, PENDING, FAILED,
+// CANCELLED. An unknown tran_id gives an empty list.
+export async function findPayments(tranId: string): Promise<FoundPayment[]> {
+  if (!sslcommerzConfigured()) return [];
+  const q = new URLSearchParams({
+    tran_id: tranId,
+    store_id: SSLCOMMERZ_STORE_ID!,
+    store_passwd: SSLCOMMERZ_STORE_PASSWORD!,
+    format: 'json',
+  });
+  const res = await fetch(`${host()}/validator/api/merchantTransIDvalidationAPI.php?${q}`, {
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`SSLCommerz transaction query HTTP ${res.status}`);
+  const data = (await res.json()) as { APIConnect?: string; element?: { val_id?: string; status?: string }[] };
+  if (data.APIConnect !== 'DONE') throw new Error(`SSLCommerz transaction query: ${data.APIConnect ?? 'no answer'}`);
+  return (Array.isArray(data.element) ? data.element : [])
+    .filter((e) => e && e.val_id)
+    .map((e) => ({ valId: String(e.val_id), status: String(e.status ?? '').toUpperCase() }));
+}
