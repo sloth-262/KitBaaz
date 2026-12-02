@@ -5,6 +5,8 @@
  * - onEdit: when Status or Advance paid changes, refreshes the customer message draft.
  * - KitBaaz menu: set up the sheet, send a test order, show the website secret.
  * - Daily summary email (time trigger): what is waiting for Shakil each day.
+ * - Automatic updates (time trigger): shipping numbers from ACEBOTT's emails,
+ *   "Delivered" from the couriers.
  *
  * Source of truth is the KitBaaz repo (apps-script/Code.gs). Paste changes from there.
  */
@@ -128,6 +130,11 @@ const SETTINGS = [
   ['Default courier', 'Steadfast', 'KitBaaz > Book courier uses this when a row has no Courier: Steadfast, Pathao or RedX'],
   ['Parcel weight (kg)', '1', 'Weight of one kit box with packing, sent to the courier'],
   ['Daily summary hour', '9', 'Hour (0-23, Dhaka time) of the daily summary email. Turn it on in KitBaaz > Turn on daily summary email.'],
+  [
+    'ACEBOTT email search',
+    'from:acebott newer_than:30d',
+    'Gmail search that finds ACEBOTT shipping emails (same words as the Gmail search box). Used by KitBaaz > Turn on automatic updates.',
+  ],
 ];
 
 const SHEETS = { orders: 'Orders', summary: 'Summary', settings: 'Settings', prices: 'Prices' };
@@ -1025,6 +1032,10 @@ function onOpen() {
     .addItem('Turn on daily summary email', 'turnOnDailySummary')
     .addItem('Turn off daily summary email', 'turnOffDailySummary')
     .addSeparator()
+    .addItem('Check couriers and ACEBOTT emails now', 'runAutoUpdatesNow')
+    .addItem('Turn on automatic updates', 'turnOnAutoUpdates')
+    .addItem('Turn off automatic updates', 'turnOffAutoUpdates')
+    .addSeparator()
     .addItem('Show website secret', 'showWebhookSecret')
     .addToUi();
 }
@@ -1469,6 +1480,344 @@ function deliverSummary_(summary) {
 function phoneText_(v) {
   const p = String(v || '');
   return /^01\d{9}$/.test(p) ? `${p.slice(0, 5)}-${p.slice(5)}` : p;
+}
+
+/* ------------------------------------------------------------------ */
+/* Automatic updates (KitBaaz > Turn on automatic updates)            */
+/* Every 2 hours:                                                     */
+/* - ACEBOTT's shipping emails (Gmail): fills Shipping tracking no.   */
+/*   and sets "In transit" for every row with that ACEBOTT order no.  */
+/* - Couriers: sets "Delivered" when the courier says so; flags       */
+/*   returned, cancelled and partly delivered parcels.                */
+/* Customer messages are still drafts for Shakil to send.             */
+/* ------------------------------------------------------------------ */
+
+const AUTO_HANDLER = 'runAutoUpdates';
+const AUTO_EVERY_HOURS = 2;
+const AUTO_MAX_COURIER_CHECKS = 40; // per run, to stay well inside Apps Script's time limit
+
+// Run by the trigger: emails Shakil only when something changed or needs a look.
+function runAutoUpdates() {
+  const report = autoUpdates_();
+  if (report.lines.length) deliverAutoReport_(report);
+}
+
+// Menu: run now and show what happened.
+function runAutoUpdatesNow() {
+  const report = autoUpdates_();
+  alert_(report.lines.length ? report.lines.join('\n\n') : 'Nothing new from ACEBOTT emails or the couriers.');
+}
+
+function turnOnAutoUpdates() {
+  removeAutoTriggers_();
+  ScriptApp.newTrigger(AUTO_HANDLER).timeBased().everyHours(AUTO_EVERY_HOURS).create();
+  alert_(
+    `Automatic updates are on: every ${AUTO_EVERY_HOURS} hours, KitBaaz reads ACEBOTT's shipping emails and asks the ` +
+      'couriers about parcels that are Out for delivery. You get an email when something changes.\n\n' +
+      'Customer messages are not sent: send the new drafts from the sheet.',
+  );
+}
+
+function turnOffAutoUpdates() {
+  const n = removeAutoTriggers_();
+  alert_(n ? 'Automatic updates are off.' : 'Automatic updates were not on.');
+}
+
+function removeAutoTriggers_() {
+  const mine = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === AUTO_HANDLER);
+  mine.forEach((t) => ScriptApp.deleteTrigger(t));
+  return mine.length;
+}
+
+// { lines, changed }. lines: one per change or problem, in Bangla, for Shakil.
+function autoUpdates_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30 * 1000)) return { lines: [], changed: 0 };
+  try {
+    const sheet = ordersSheet_();
+    const cols = cols_(sheet);
+    const settings = readSettings_();
+    const seen = seenProblems_();
+    const out = { lines: [], changed: 0 };
+    [shippingFromEmails_, deliveriesFromCouriers_].forEach((step) => {
+      try {
+        step(sheet, cols, settings, seen, out);
+      } catch (err) {
+        console.error('Automatic update failed', step.name, err);
+        seen.once(`error:${step.name}:${err && err.message}`, () =>
+          out.lines.push(`⚠️ স্বয়ংক্রিয় আপডেটে সমস্যা: ${String(err && err.message ? err.message : err).slice(0, 300)}`),
+        );
+      }
+    });
+    seen.save();
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Problems are reported once, not every 2 hours. Remembers the last 300.
+function seenProblems_() {
+  const props = PropertiesService.getScriptProperties();
+  let keys = [];
+  try {
+    keys = JSON.parse(props.getProperty('AUTO_REPORTED') || '[]');
+  } catch (err) {
+    keys = [];
+  }
+  return {
+    once: (key, fn) => {
+      if (keys.indexOf(key) >= 0) return;
+      keys.push(key);
+      fn();
+    },
+    save: () => props.setProperty('AUTO_REPORTED', JSON.stringify(keys.slice(-300))),
+  };
+}
+
+function deliverAutoReport_(report) {
+  const brand = readSettings_()['Business name'] || 'KitBaaz';
+  const url = SpreadsheetApp.getActiveSpreadsheet().getUrl();
+  const drafts = report.changed ? '\n\nনতুন WhatsApp মেসেজের খসড়া তৈরি হয়েছে; শিট থেকে গ্রাহককে পাঠান।' : '';
+  const problems = report.lines.filter((l) => l.indexOf('⚠️') === 0).length;
+  const subject =
+    `${brand} আপডেট: ` +
+    [report.changed ? `${bn_(report.changed)}টি অর্ডার এগিয়েছে` : '', problems ? `${bn_(problems)}টি দেখুন` : '']
+      .filter(Boolean)
+      .join(', ');
+  const body = `${report.lines.join('\n\n')}${drafts}\n\nশিট: ${url}`;
+  sendAlertEmail_(problems ? `⚠️ ${subject}` : subject, body);
+  sendTelegram_(`🔄 ${subject}\n\n${body}`);
+}
+
+// Sets a row's status the way a person editing the Status cell would
+// (onEdit does not run for changes made by the script).
+function setStatusByScript_(sheet, cols, rowNum, status, settings) {
+  sheet.getRange(rowNum, cols.status).setValue(status);
+  if (status === 'Delivered' && sheet.getRange(rowNum, cols.deliveryDate).getValue() === '') {
+    sheet.getRange(rowNum, cols.deliveryDate).setValue(new Date());
+  }
+  statusChanged_(sheet, cols, rowNum, status);
+  refreshMessage_(sheet, cols, rowNum, settings);
+}
+
+/* ---- ACEBOTT shipping emails ---- */
+
+// Rows "Ordered from supplier" with an ACEBOTT order no. and no Shipping
+// tracking no., grouped by order no. (one ACEBOTT order can hold several kits).
+function waitingForShipping_(sheet, cols) {
+  const last = sheet.getLastRow();
+  const rows = last < 2 ? [] : sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  const byOrder = {};
+  rows.forEach((values, i) => {
+    const get = (key) => values[cols[key] - 1];
+    const order = supplierOrderKey_(get('supplierOrder'));
+    if (!str_(get('id')) || get('status') !== 'Ordered from supplier' || !order || str_(get('shipTracking'))) return;
+    (byOrder[order] = byOrder[order] || []).push({ rowNum: i + 2, id: str_(get('id')) });
+  });
+  return byOrder;
+}
+
+// "#AB-1234 " -> "AB-1234". Shorter than 4 characters could match anything, so it is ignored.
+function supplierOrderKey_(v) {
+  const key = str_(v).toUpperCase().replace(/^#/, '').trim();
+  return key.replace(/[^A-Z0-9]/g, '').length >= 4 ? key : '';
+}
+
+function shippingFromEmails_(sheet, cols, settings, seen, out) {
+  const waiting = waitingForShipping_(sheet, cols);
+  const query = str_(settings['ACEBOTT email search']);
+  if (!query || !Object.keys(waiting).length) return;
+
+  GmailApp.search(query, 0, 50).forEach((thread) => {
+    thread.getMessages().forEach((message) => {
+      const text = emailText_(message);
+      Object.keys(waiting).forEach((order) => {
+        if (!mentions_(text, order)) return;
+        const rows = waiting[order];
+        const numbers = trackingNumbers_(text, Object.keys(waiting).concat(order));
+        const ids = rows.map((r) => r.id).join(', ');
+        if (numbers.length !== 1) {
+          seen.once(`mail:${message.getId()}:${order}`, () =>
+            out.lines.push(
+              `⚠️ ${ids}: ACEBOTT ${order}-এর ইমেইলে শিপিং ট্র্যাকিং নম্বর ঠিক বোঝা যায়নি ` +
+                `(${numbers.length ? `পাওয়া গেছে ${numbers.join(', ')}` : 'কোনো নম্বর নেই'})। ` +
+                `ইমেইল "${message.getSubject()}" দেখে Shipping tracking no. লিখে Status দিন "In transit"।`,
+            ),
+          );
+          return;
+        }
+        rows.forEach((r) => {
+          format_(sheet.getRange(r.rowNum, cols.shipTracking), '@').setValue(numbers[0]);
+          setStatusByScript_(sheet, cols, r.rowNum, 'In transit', settings);
+        });
+        out.changed += rows.length;
+        out.lines.push(`✅ ${ids}: ACEBOTT ${order} পাঠিয়েছে, শিপিং ট্র্যাকিং নম্বর ${numbers[0]}। Status "In transit" করা হয়েছে।`);
+        delete waiting[order];
+      });
+    });
+  });
+}
+
+// Subject, text and the links of an email, upper-cased.
+function emailText_(message) {
+  const html = String(message.getBody() || '');
+  const links = [];
+  html.replace(/href\s*=\s*["']([^"']+)["']/gi, (m, href) => links.push(href.replace(/&amp;/g, '&')));
+  const plain = String(message.getPlainBody() || '') || html.replace(/<[^>]+>/g, ' ');
+  return `${message.getSubject()}\n${plain}\n${links.join('\n')}`.toUpperCase();
+}
+
+// The order no. on its own, not inside a longer number ("1234" is not in "51234").
+function mentions_(text, order) {
+  const escaped = order.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Z0-9])#?${escaped}([^A-Z0-9]|$)`).test(text);
+}
+
+// Tracking numbers written after "Tracking number" or inside a tracking link.
+// 8-30 letters and digits, with at least one digit. Order numbers are left out.
+function trackingNumbers_(text, exclude) {
+  const skip = exclude.map((o) => o.replace(/[^A-Z0-9]/g, ''));
+  const found = [];
+  const add = (raw) => {
+    const t = String(raw).toUpperCase();
+    if (t.length < 8 || t.length > 30 || !/\d/.test(t) || skip.indexOf(t) >= 0 || found.indexOf(t) >= 0) return;
+    found.push(t);
+  };
+  const patterns = [
+    /TRACKING\s*(?:NUMBER|NO\.?|NUM|CODE|ID|#)?\s*(?:IS|:|#)?\s*([A-Z0-9]{8,30})(?![A-Z0-9])/g,
+    /[?&#](?:TRACKING_?NUMBERS?|TRACKING_?NO|TRACKING_?ID|TRACKNUM|TRACKNO|TRACKING|NUMS?)=([A-Z0-9]{8,30})(?![A-Z0-9])/g,
+    /\/TRACK(?:ING)?\/([A-Z0-9]{8,30})(?![A-Z0-9])/g,
+  ];
+  patterns.forEach((re) => text.replace(re, (m, t) => add(t)));
+  return found;
+}
+
+/* ---- Couriers ---- */
+
+function deliveriesFromCouriers_(sheet, cols, settings, seen, out) {
+  const last = sheet.getLastRow();
+  const rows = last < 2 ? [] : sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  let checks = 0;
+  rows.forEach((values, i) => {
+    const get = (key) => values[cols[key] - 1];
+    const courier = str_(get('courier'));
+    const parcel = str_(get('courierId'));
+    if (get('status') !== 'Out for delivery' || !parcel || !COURIER_STATUS_[courier]) return;
+    if (checks++ >= AUTO_MAX_COURIER_CHECKS) return;
+    const rowNum = i + 2;
+    const who = `${str_(get('id'))} ${str_(get('customer'))}`;
+
+    let state;
+    try {
+      state = COURIER_STATUS_[courier](parcel);
+    } catch (err) {
+      state = { error: String(err && err.message ? err.message : err) };
+    }
+    if (state.error) {
+      console.error('Courier status failed', courier, parcel, state.error);
+      seen.once(`courier-error:${courier}:${state.error}`, () =>
+        out.lines.push(`⚠️ ${courier} থেকে পার্সেলের অবস্থা জানা যায়নি (${who}): ${state.error.slice(0, 200)}`),
+      );
+      return;
+    }
+
+    const kind = courierStateKind_(state.status);
+    if (kind === 'delivered') {
+      setStatusByScript_(sheet, cols, rowNum, 'Delivered', settings);
+      out.changed++;
+      out.lines.push(`✅ ${who}: ${courier} বলছে কিট পৌঁছে গেছে। Status "Delivered" করা হয়েছে।`);
+    } else if (kind === 'problem') {
+      seen.once(`courier:${courier}:${parcel}:${state.status}`, () => {
+        const notes = sheet.getRange(rowNum, cols.notes);
+        const flag = `যাচাই করুন: ${courier} বলছে "${state.status}"`;
+        if (String(notes.getValue()).indexOf(flag) < 0) notes.setValue(str_(notes.getValue()) ? `${notes.getValue()} | ${flag}` : flag);
+        out.lines.push(
+          `⚠️ ${who}: ${courier} পার্সেলের অবস্থা বলছে "${state.status}" (${parcel})। কুরিয়ারের সাথে কথা বলে Status ঠিক করুন।`,
+        );
+      });
+    }
+  });
+}
+
+// Couriers spell statuses differently ("Partial_Delivery", "PARTIAL_DELIVERY",
+// "partial-delivery"), so they are compared lower-case with _ for space and -.
+const COURIER_DELIVERED_ = ['delivered'];
+const COURIER_PROBLEMS_ = [
+  // Steadfast (Packzy delivery_status)
+  'partial_delivered', 'partial_delivered_approval_pending', 'cancelled', 'cancelled_approval_pending', 'exceptional', 'unknown',
+  // Pathao (order_status_slug)
+  'partial_delivery', 'pickup_cancelled', 'return', 'return_id_created', 'return_in_transit', 'returned_to_merchant', 'paid_return', 'exchange',
+  // RedX (parcel.status)
+  'agent_returning', 'returned',
+];
+
+function courierStatusKey_(status) {
+  return String(status || '').trim().toLowerCase().replace(/[\s_-]+/g, '_');
+}
+
+// 'delivered', 'problem' (returned, cancelled, partly delivered: a person decides) or 'moving'.
+function courierStateKind_(status) {
+  const key = courierStatusKey_(status);
+  if (COURIER_DELIVERED_.indexOf(key) >= 0) return 'delivered';
+  if (COURIER_PROBLEMS_.indexOf(key) >= 0) return 'problem';
+  return 'moving';
+}
+
+// One parcel's status from its courier: { status } or { error }.
+// The ID is the one saved in Courier tracking ID when booking.
+const COURIER_STATUS_ = {
+  // Packzy answers status lookups from a 60-second cache. "delivered_approval_pending"
+  // (rider says delivered, Steadfast not yet approved) waits for "delivered".
+  Steadfast: (id) => {
+    const key = prop_('STEADFAST_API_KEY');
+    const secret = prop_('STEADFAST_SECRET_KEY');
+    if (!key || !secret) return { error: 'set STEADFAST_API_KEY and STEADFAST_SECRET_KEY in Script properties' };
+    const res = getJson_(`https://portal.packzy.com/api/v1/status_by_trackingcode/${encodeURIComponent(id)}`, {
+      'Api-Key': key,
+      'Secret-Key': secret,
+    });
+    if (res.body && Number(res.body.status) === 200 && res.body.delivery_status) return { status: String(res.body.delivery_status) };
+    return { error: apiError_(res) };
+  },
+
+  Pathao: (id) => {
+    const url = `${pathaoBase_()}/aladdin/api/v1/orders/${encodeURIComponent(id)}/info`;
+    let res = getJson_(url, { Authorization: `Bearer ${pathaoToken_(false)}` });
+    if (res.code === 401) res = getJson_(url, { Authorization: `Bearer ${pathaoToken_(true)}` });
+    const d = res.body && res.body.data;
+    if (res.code === 200 && d && (d.order_status_slug || d.order_status)) return { status: String(d.order_status_slug || d.order_status) };
+    return { error: apiError_(res) };
+  },
+
+  // A partly delivered RedX parcel says so in delivery_type, not in status.
+  RedX: (id) => {
+    const token = prop_('REDX_API_TOKEN');
+    if (!token) return { error: 'set REDX_API_TOKEN in Script properties' };
+    const base = prop_('REDX_SANDBOX') === 'true' ? 'https://sandbox.redx.com.bd/v1.0.0-beta' : 'https://openapi.redx.com.bd/v1.0.0-beta';
+    const res = getJson_(`${base}/parcel/info/${encodeURIComponent(id)}`, { 'API-ACCESS-TOKEN': `Bearer ${token}` });
+    const p = res.body && res.body.parcel;
+    if (res.code >= 200 && res.code < 300 && p && p.status) {
+      const type = courierStatusKey_(p.delivery_type);
+      return { status: type.indexOf('partial') === 0 ? String(p.delivery_type) : String(p.status) };
+    }
+    return { error: apiError_(res) };
+  },
+};
+
+function getJson_(url, headers) {
+  const res = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: Object.assign({ Accept: 'application/json' }, headers),
+    muteHttpExceptions: true,
+  });
+  let parsed = null;
+  try {
+    parsed = JSON.parse(res.getContentText());
+  } catch (err) {
+    parsed = null;
+  }
+  return { code: res.getResponseCode(), body: parsed, text: res.getContentText() };
 }
 
 /* ------------------------------------------------------------------ */

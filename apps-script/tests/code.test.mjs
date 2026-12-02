@@ -855,3 +855,154 @@ test('daily summary trigger: on at the Settings hour, once; off removes it', () 
   env.ctx.turnOffDailySummary();
   assert.equal(env.triggers.length, 0);
 });
+
+/* ---------------- automatic updates ---------------- */
+
+test('ACEBOTT email: one shipping number fills every row of that ACEBOTT order and sets In transit', () => {
+  const env = setUp();
+  const a = orderAt(env, 1, 'Ordered from supplier', 3, { supplierOrder: '#AB10234' });
+  const b = orderAt(env, 2, 'Ordered from supplier', 3, { supplierOrder: 'AB10234' });
+  const other = orderAt(env, 3, 'Ordered from supplier', 3, { supplierOrder: 'AB10999' });
+  env.inbox.push(
+    { id: 'm0', subject: 'Big sale this week!', plain: 'New kits AB10234X and more' }, // not the order on its own
+    {
+      id: 'm1',
+      subject: 'Your order #AB10234 has shipped',
+      plain: 'Hi, order #AB10234 is on the way.\nTracking number:\n  YT2433100012345\nThanks',
+      html: '<a href="https://t.17track.net/en#nums=YT2433100012345">Track</a>',
+    },
+  );
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+
+  for (const id of [a, b]) {
+    const row = env.orders.data.findIndex((r) => r[env.cols.id - 1] === id) + 1;
+    assert.equal(env.cell(row, 'shipTracking'), 'YT2433100012345');
+    assert.equal(env.cell(row, 'status'), 'In transit');
+    assert.match(env.cell(row, 'history'), /In transit$/);
+    assert.match(env.cell(row, 'message'), /বাংলাদেশের পথে/);
+  }
+  const otherRow = env.orders.data.findIndex((r) => r[env.cols.id - 1] === other) + 1;
+  assert.equal(env.cell(otherRow, 'status'), 'Ordered from supplier');
+  assert.deepEqual(env.searches, ['from:acebott newer_than:30d']);
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /২টি অর্ডার এগিয়েছে/);
+  assert.match(env.mails[0].body, new RegExp(`${a}, ${b}: ACEBOTT AB10234 .*YT2433100012345`));
+
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates(); // nothing left to do: no second email
+  assert.equal(env.mails.length, 0);
+});
+
+test('ACEBOTT email: no tracking number, or two, is reported once and changes nothing', () => {
+  const env = setUp();
+  const id = orderAt(env, 1, 'Ordered from supplier', 3, { supplierOrder: 'AB20001' });
+  env.inbox.push({ id: 'm1', subject: 'Order AB20001 shipped', plain: 'Tracking number: LP00123456789CN, Tracking number: LP00987654321CN' });
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.cell(2, 'status'), 'Ordered from supplier');
+  assert.equal(env.cell(2, 'shipTracking'), '');
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /^⚠️/);
+  assert.match(env.mails[0].body, new RegExp(`${id}: ACEBOTT AB20001.*LP00123456789CN, LP00987654321CN`));
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.mails.length, 0); // not again every 2 hours
+});
+
+test('tracking numbers: found after the label or in links; order numbers and plain words are not', () => {
+  const { ctx } = setUp();
+  const find = (text, exclude = []) => [...ctx.trackingNumbers_(text.toUpperCase(), exclude)];
+  assert.deepEqual(find('Tracking No.: SF1234567890'), ['SF1234567890']);
+  assert.deepEqual(find('Your tracking number is 4PX3000123456789CN.'), ['4PX3000123456789CN']);
+  assert.deepEqual(find('https://www.17track.net/en/track?nums=UJ123456789CN'), ['UJ123456789CN']);
+  assert.deepEqual(find('https://parcelsapp.com/en/tracking/LP0012345678'), ['LP0012345678']);
+  assert.deepEqual(find('View tracking information below'), []);
+  assert.deepEqual(find('tracking: AB10234567', ['AB10234567']), []);
+});
+
+test('automatic updates trigger: every 2 hours, once; off removes it', () => {
+  const env = setUp();
+  env.ctx.turnOnDailySummary();
+  env.ctx.turnOnAutoUpdates();
+  env.ctx.turnOnAutoUpdates();
+  const auto = env.triggers.filter((t) => t.fn === 'runAutoUpdates');
+  assert.equal(auto.length, 1);
+  assert.equal(auto[0].everyHours, 2);
+  env.ctx.turnOffAutoUpdates();
+  assert.deepEqual(env.triggers.map((t) => t.fn), ['sendDailySummary']); // the daily email stays on
+});
+
+test('couriers: a delivered parcel becomes Delivered; a returned one is flagged once; others wait', () => {
+  const env = setUp();
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  env.props.set('REDX_API_TOKEN', 't');
+  const done = orderAt(env, 1, 'Out for delivery', 2, { courier: 'Steadfast', courierId: 'SFDONE1' });
+  const pending = orderAt(env, 2, 'Out for delivery', 2, { courier: 'Steadfast', courierId: 'SFAPPROVE' });
+  const back = orderAt(env, 3, 'Out for delivery', 2, { courier: 'RedX', courierId: 'RXBACK', notes: 'call first' });
+  const partial = orderAt(env, 4, 'Out for delivery', 2, { courier: 'RedX', courierId: 'RXPART' });
+  orderAt(env, 5, 'In transit', 2, { courier: 'Steadfast', courierId: 'SFNOTYET' }); // not with the courier yet
+  env.fetchReply = (url) => {
+    if (url.endsWith('/status_by_trackingcode/SFDONE1')) return { code: 200, body: { status: 200, delivery_status: 'delivered' } };
+    if (url.endsWith('/status_by_trackingcode/SFAPPROVE')) return { code: 200, body: { status: 200, delivery_status: 'delivered_approval_pending' } };
+    if (url.endsWith('/parcel/info/RXBACK')) return { code: 200, body: { parcel: { status: 'agent-returning', delivery_type: 'regular' } } };
+    if (url.endsWith('/parcel/info/RXPART')) return { code: 200, body: { parcel: { status: 'delivered', delivery_type: 'partial-delivery' } } };
+    return { code: 500, body: 'unexpected' };
+  };
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+
+  const rowOf = (id) => env.orders.data.findIndex((r) => r[env.cols.id - 1] === id) + 1;
+  assert.equal(env.cell(rowOf(done), 'status'), 'Delivered');
+  assert.ok(isDate(env.cell(rowOf(done), 'deliveryDate')));
+  assert.match(env.cell(rowOf(done), 'message'), /পৌঁছে গেছে/);
+  assert.equal(env.cell(rowOf(pending), 'status'), 'Out for delivery');
+  assert.equal(env.cell(rowOf(back), 'status'), 'Out for delivery');
+  assert.equal(env.cell(rowOf(back), 'notes'), 'call first | যাচাই করুন: RedX বলছে "agent-returning"');
+  assert.equal(env.cell(rowOf(partial), 'status'), 'Out for delivery');
+  assert.match(env.cell(rowOf(partial), 'notes'), /partial-delivery/);
+  assert.equal(env.fetches.filter((f) => /SFNOTYET/.test(f.url)).length, 0);
+  assert.equal(env.fetches.find((f) => /RXBACK/.test(f.url)).opts.headers['API-ACCESS-TOKEN'], 'Bearer t');
+  assert.equal(env.fetches.find((f) => /SFDONE1/.test(f.url)).opts.method, 'get');
+
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /^⚠️ KitBaaz আপডেট: ১টি অর্ডার এগিয়েছে, ২টি দেখুন$/);
+  assert.match(env.mails[0].body, new RegExp(`${done}.*Steadfast বলছে কিট পৌঁছে গেছে`));
+
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates(); // same statuses again: nothing new to say
+  assert.equal(env.mails.length, 0);
+  assert.equal((env.cell(rowOf(back), 'notes').match(/যাচাই করুন/g) || []).length, 1);
+});
+
+test('couriers: Pathao status uses the saved token; missing keys are reported once, not every run', () => {
+  const env = setUp();
+  env.props.set('PATHAO_TOKEN', 'tok');
+  env.props.set('PATHAO_TOKEN_UNTIL', String(Date.now() + DAY));
+  const p = orderAt(env, 1, 'Out for delivery', 1, { courier: 'Pathao', courierId: 'DL123' });
+  orderAt(env, 2, 'Out for delivery', 1, { courier: 'Steadfast', courierId: 'SF1' }); // no Steadfast keys
+  env.fetchReply = (url, opts) => {
+    assert.equal(opts.headers.Authorization, 'Bearer tok');
+    return { code: 200, body: { code: 200, data: { consignment_id: 'DL123', order_status: 'Delivered', order_status_slug: 'Delivered' } } };
+  };
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.cell(2, 'status'), 'Delivered');
+  assert.match(env.fetches[0].url, /\/aladdin\/api\/v1\/orders\/DL123\/info$/);
+  assert.match(env.mails[0].body, /Steadfast থেকে পার্সেলের অবস্থা জানা যায়নি.*STEADFAST_API_KEY/);
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.mails.length, 0);
+});
+
+test('courier statuses are matched whatever the spelling', () => {
+  const { ctx } = setUp();
+  assert.equal(ctx.courierStateKind_('PARTIAL_DELIVERY'), 'problem');
+  assert.equal(ctx.courierStateKind_('Partial Delivery'), 'problem');
+  assert.equal(ctx.courierStateKind_('Returned_to_Merchant'), 'problem');
+  assert.equal(ctx.courierStateKind_('Delivered'), 'delivered');
+  assert.equal(ctx.courierStateKind_('delivered_approval_pending'), 'moving');
+  assert.equal(ctx.courierStateKind_('On_Hold'), 'moving');
+  assert.equal(ctx.courierStateKind_('agent-hold'), 'moving');
+});

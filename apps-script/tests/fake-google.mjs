@@ -1,5 +1,5 @@
 // In-memory imitation of the Google services Code.gs uses (Sheets, properties,
-// locks, mail, URL fetch). Good enough to run the script's logic in Node.
+// locks, mail, Gmail search, URL fetch, triggers). Good enough to run the script's logic in Node.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -105,7 +105,7 @@ export function makeEnv() {
     getUrl: () => 'https://docs.google.com/spreadsheets/d/TEST/edit',
     setActiveSheet() {},
   };
-  const env = {};
+  const env = { inbox: [], searches: [] };
   const props = new Map();
   const mails = [];
   const fetches = [];
@@ -160,6 +160,15 @@ export function makeEnv() {
         return { getResponseCode: () => r.code, getContentText: () => text };
       },
     },
+    // Tests put emails in env.inbox: { id, subject, plain, html }. One thread per email.
+    GmailApp: {
+      search: (q, start, max) => {
+        env.searches.push(q);
+        return env.inbox.slice(start, start + max).map((m) => ({
+          getMessages: () => [{ getId: () => m.id, getSubject: () => m.subject ?? '', getPlainBody: () => m.plain ?? '', getBody: () => m.html ?? '' }],
+        }));
+      },
+    },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     ScriptApp: {
       getProjectTriggers: () => triggers.slice(),
@@ -170,6 +179,7 @@ export function makeEnv() {
           timeBased: () => b,
           atHour: (h) => ((t.hour = h), b),
           everyDays: (n) => ((t.everyDays = n), b),
+          everyHours: (n) => ((t.everyHours = n), b),
           inTimezone: (z) => ((t.tz = z), b),
           create: () => (triggers.push(t), t),
         };

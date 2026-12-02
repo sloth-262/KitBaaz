@@ -246,6 +246,36 @@ If Telegram is set up, a short version goes there too.
 - **See it now:** KitBaaz > **Send daily summary now** (sends even when there is nothing to do).
 - **Turn it off:** KitBaaz > **Turn off daily summary email**.
 
+## Automatic updates
+
+Every 2 hours the script moves orders forward by itself:
+
+- **ACEBOTT's shipping email → In transit.** It searches Shakil's Gmail with the **ACEBOTT email
+  search** setting (default `from:acebott newer_than:30d`). It looks for rows that are **Ordered from
+  supplier**, have an **ACEBOTT order no.** and have no **Shipping tracking no.** If an email names one
+  of those order numbers and has exactly one tracking number, the script does three things to every
+  row with that ACEBOTT order no.: it writes in the tracking number, sets **In transit** and updates
+  the message draft. An email it can't read for sure (no tracking number, or more than one) is
+  reported once and changes nothing.
+- **Courier says delivered → Delivered.** For rows that are **Out for delivery** with a Courier and a
+  Courier tracking ID, it asks Steadfast, Pathao or RedX for the parcel's status, using the same keys
+  as booking. A delivered parcel gets **Delivered** and a Delivery date. A returned, cancelled or partly
+  delivered parcel is not changed: it gets "যাচাই করুন" in Notes and is reported once.
+
+You get an email (and a Telegram message, if set up) only when something changed or needs a look.
+Customer messages are never sent: send the new drafts from the sheet as usual.
+
+- **Turn it on:** KitBaaz > **Turn on automatic updates**. Google asks for permission once. Google
+  words the Gmail permission broadly ("read, compose, send and permanently delete"), because Apps
+  Script has no read-only option for this. The script only searches with the **ACEBOTT email search**
+  setting and reads what that finds. It never sends, deletes, labels or changes any email; alerts
+  still go out the usual way.
+- **Try it now:** KitBaaz > **Check couriers and ACEBOTT emails now** shows what it did.
+- **Turn it off:** KitBaaz > **Turn off automatic updates**.
+- **ACEBOTT emails not found?** Open one of their shipping emails in Gmail, check who it's from,
+  and change **ACEBOTT email search** to match (for example `from:shop@acebott.com newer_than:30d`).
+- **Typing the ACEBOTT order no.** Type it as it appears in their email. The `#` sign doesn't matter.
+
 ## Optional: Telegram alerts
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the steps. Copy the **token**.
@@ -261,8 +291,9 @@ If Telegram is set up, a short version goes there too.
 | `WEBHOOK_SECRET` | Set up sheet | Shared secret with the website |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | you (optional) | Telegram alerts |
 | `AGENT_WEBHOOK_URL`, `AGENT_WEBHOOK_SECRET` | you (Day 5) | `order.created` and `payment.claimed` events for the agent |
-| Courier keys (see Booking the courier) | Shakil | Book courier |
+| Courier keys (see Booking the courier) | Shakil | Book courier, and the Delivered check in Automatic updates |
 | `PATHAO_TOKEN`, `PATHAO_TOKEN_UNTIL` | the script | Pathao login, renewed every few days. Do not edit. |
+| `AUTO_REPORTED` | the script | Problems Automatic updates has already emailed about, so each is sent once. Do not edit. |
 | `seq_YYMMDD` | the script | Order number counter per day. Do not edit. |
 
 ## Rules for the Orders tab
