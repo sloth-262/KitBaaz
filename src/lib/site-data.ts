@@ -57,12 +57,25 @@ export async function getSiteData(): Promise<SiteData> {
 
 export const getPrices = async () => (await getSiteData()).prices;
 
-// The ways to pay the advance that the site offers right now: online only
-// while SSLCommerz is set up, Bangla QR only once the Sheet holds a valid
-// "Bangla QR text".
+// The ways to pay the advance that the site offers right now. Shakil turns
+// them on and off in the Sheet's Settings tab:
+// - online: while SSLCommerz is set up
+// - bkash, nagad, rocket: while that wallet's number is filled in
+// - qr: while the "Bangla QR text" is a valid Bangla QR
+// - bank: while "Bank account number" is filled in
+// Without the Sheet's details (not reachable, no copy yet, local development),
+// or with none filled in, the wallets and bank are offered as before and the
+// thank-you page says "we will call you with the number", so orders never stop.
 export async function availablePayments(): Promise<PaymentMethod[]> {
-  const qrReady = parseBanglaQr((await getSiteData()).payments?.qr?.payload).qr !== null;
-  return PAYMENT_METHODS.filter((m) => (m === 'qr' ? qrReady : m === 'online' ? sslcommerzConfigured() : true));
+  const { payments } = await getSiteData();
+  const filled = (v: string | null | undefined) => typeof v === 'string' && v.trim() !== '';
+  const offered = PAYMENT_METHODS.filter((m) => {
+    if (m === 'online') return sslcommerzConfigured();
+    if (m === 'qr') return parseBanglaQr(payments?.qr?.payload).qr !== null;
+    if (!payments) return true;
+    return m === 'bank' ? filled(payments.bank?.accountNumber) : filled(payments[m]?.number);
+  });
+  return offered.length ? offered : PAYMENT_METHODS.filter((m) => m !== 'online' && m !== 'qr');
 }
 
 const fresh = (e: Entry) => Date.now() - e.at < FRESH_MS;

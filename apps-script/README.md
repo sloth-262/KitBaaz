@@ -53,11 +53,19 @@ In the **Settings** tab, fill in the **Value** column:
 | Bangla QR text | the text inside your Bangla QR, see below |
 | Facebook page | `https://facebook.com/...` |
 
-Until a payment number is filled in, message drafts show `[নম্বর লিখুন]` ("write the number") so it is obvious.
+**These settings also choose the ways to pay on the order form.** bKash, Nagad and Rocket are
+offered only while their number is filled in, bank transfer only while **Bank account number**
+is, and Bangla QR only while **Bangla QR text** is valid. To stop offering one, clear its cell; to offer
+it again, fill it back in. Online payment is offered whenever SSLCommerz is set up on the website.
+If none of these is filled in, the form offers bKash, Nagad, Rocket and bank transfer anyway, so
+orders never stop, and the thank-you page says "we will call you with the number".
+
+Orders already placed with a method you turn off keep it. Their message draft shows `[নম্বর লিখুন]`
+("write the number") where the number was, so it is obvious; tell those customers how to pay instead.
 
 This is the only place payment details are kept. The message drafts use them, and the website's
-thank-you page reads them from here (it keeps a copy for up to 5 minutes, so a change shows on
-the site within 5 minutes). An empty setting makes the page say "we will call you with the number".
+thank-you page and order form read them from here (the site keeps a copy for up to 5 minutes, so
+a change shows on the site within 5 minutes).
 A bank is shown on the site once **Bank name** and an account or card number are filled in.
 
 ## 4. Try it inside the sheet
