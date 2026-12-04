@@ -698,6 +698,39 @@ test('booking: RedX sends the token header and saves its tracking_id', () => {
   assert.equal(sent.parcel_weight, '2000'); // 2 kits x 1 kg, in grams
 });
 
+test('phone numbers typed by hand are read like the website reads them', () => {
+  const { ctx } = setUp();
+  assert.equal(ctx.phone_(1712345678), '01712345678'); // Sheets dropped the 0
+  assert.equal(ctx.phone_('1712345678'), '01712345678');
+  assert.equal(ctx.phone_('+880 1712-345678'), '01712345678');
+  assert.equal(ctx.phone_('8801712345678'), '01712345678');
+  assert.equal(ctx.phone_('০১৭১২৩৪৫৬৭৮'), '01712345678');
+  assert.equal(ctx.phone_(' 01712 345 678 '), '01712345678');
+  assert.equal(ctx.phone_('01212345678'), ''); // not a mobile prefix
+  assert.equal(ctx.phone_('0171234567'), ''); // too short
+  assert.equal(ctx.phone_(''), '');
+  assert.equal(ctx.waLink_(1712345678, 'hi'), 'https://wa.me/8801712345678?text=hi');
+});
+
+test('booking: a phone that lost its 0 is sent whole; one that is not a mobile number is skipped', () => {
+  const env = setUp();
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  readyToShip(env);
+  readyToShip(env, { phone: '01822222222' });
+  env.orders.set(2, env.cols.phone, 1712345678); // as if typed into the Sheet by hand
+  env.orders.set(3, env.cols.phone, '0171234');
+  env.fetches.length = 0;
+  env.fetchReply = () => ({ code: 200, body: { status: 200, consignment: { tracking_code: 'SF1' } } });
+
+  const plan = env.run('planBooking_([2, 3])');
+  assert.equal(plan.ready.length, 1);
+  assert.match(plan.skipped[0], /Phone "0171234" is not a Bangladesh mobile number/);
+  assert.match(book(env, [2, 3])[0], /^✓/);
+  assert.equal(JSON.parse(env.fetches[0].opts.payload).recipient_phone, '01712345678');
+  assert.equal(env.cell(3, 'courierId'), '');
+});
+
 /* ---------------- online payment (SSLCommerz) ---------------- */
 
 const paid = (env, payment) => post(env, { secret: env.secret, action: 'onlinePaid', payment });
@@ -1005,4 +1038,148 @@ test('courier statuses are matched whatever the spelling', () => {
   assert.equal(ctx.courierStateKind_('delivered_approval_pending'), 'moving');
   assert.equal(ctx.courierStateKind_('On_Hold'), 'moving');
   assert.equal(ctx.courierStateKind_('agent-hold'), 'moving');
+});
+
+/* ---------------- 17TRACK: shipment reaches Bangladesh -> Customs ---------------- */
+
+// Answers like 17TRACK: register accepts everything; gettrackinfo gives each number the state in `states`
+// ({ status, sub, events: [sub_status, ...] }), or "no tracking info yet" when it has none.
+function track17Reply(states) {
+  return (url, opts) => {
+    const items = JSON.parse(opts.payload);
+    if (url.endsWith('/register')) return { code: 200, body: { code: 0, data: { accepted: items.map((i) => ({ number: i.number })), rejected: [] } } };
+    const accepted = [];
+    const rejected = [];
+    for (const { number } of items) {
+      const s = states[number];
+      if (!s) { rejected.push({ number, error: { code: -18019909, message: 'No tracking info at the moment.' } }); continue; }
+      accepted.push({
+        number,
+        track_info: {
+          latest_status: { status: s.status, sub_status: s.sub },
+          tracking: { providers: [{ events: (s.events || []).map((sub_status) => ({ sub_status })) }] },
+        },
+      });
+    }
+    return { code: 200, body: { code: 0, data: { accepted, rejected } } };
+  };
+}
+const calls17 = (env, endpoint) => env.fetches.filter((f) => f.url === `https://api.17track.net/track/v2.4/${endpoint}`);
+
+test('17TRACK: a shipment in customs moves every row with that number to Customs, once', () => {
+  const env = setUp();
+  env.props.set('TRACK17_API_KEY', 'k17');
+  const a = orderAt(env, 1, 'In transit', 4, { shipTracking: 'LP00123456789CN' });
+  const b = orderAt(env, 2, 'In transit', 4, { shipTracking: 'lp00123456789cn ' }); // same box, typed loosely
+  const c = orderAt(env, 3, 'In transit', 1, { shipTracking: 'YT2433100012345' }); // still on its way
+  const d = orderAt(env, 4, 'In transit', 1, { shipTracking: 'UJ123456789CN' }); // no info yet
+  env.fetchReply = track17Reply({
+    LP00123456789CN: { status: 'InTransit', sub: 'InTransit_CustomsProcessing' },
+    YT2433100012345: { status: 'InTransit', sub: 'InTransit_Departure', events: ['InTransit_PickedUp', 'InTransit_Departure'] },
+  });
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+
+  const rowOf = (id) => env.orders.data.findIndex((r) => r[env.cols.id - 1] === id) + 1;
+  for (const id of [a, b]) {
+    assert.equal(env.cell(rowOf(id), 'status'), 'Customs');
+    assert.match(env.cell(rowOf(id), 'history'), /Customs$/);
+  }
+  assert.equal(env.cell(rowOf(c), 'status'), 'In transit');
+  assert.equal(env.cell(rowOf(d), 'status'), 'In transit');
+
+  const [reg] = calls17(env, 'register');
+  assert.equal(reg.opts.headers['17token'], 'k17');
+  assert.deepEqual(JSON.parse(reg.opts.payload), [
+    { number: 'LP00123456789CN', destination_country: 'BD' },
+    { number: 'YT2433100012345', destination_country: 'BD' },
+    { number: 'UJ123456789CN', destination_country: 'BD' },
+  ]); // one number per box; nothing about the customer
+  assert.equal(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /২টি অর্ডার এগিয়েছে/);
+  assert.match(env.mails[0].body, new RegExp(`${a}, ${b}: শিপমেন্ট LP00123456789CN বাংলাদেশে পৌঁছেছে`));
+
+  env.fetches.length = 0;
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates(); // nothing new: no email, and numbers are not registered (paid for) again
+  assert.equal(env.mails.length, 0);
+  assert.equal(calls17(env, 'register').length, 0);
+  assert.equal(calls17(env, 'gettrackinfo').length, 1);
+});
+
+test('17TRACK: a later step counts, and so does customs seen earlier in the events', () => {
+  const env = setUp();
+  env.props.set('TRACK17_API_KEY', 'k17');
+  orderAt(env, 1, 'In transit', 6, { shipTracking: 'DHL1234567890' });
+  orderAt(env, 2, 'In transit', 6, { shipTracking: 'SF1234567890' });
+  env.fetchReply = track17Reply({
+    DHL1234567890: { status: 'OutForDelivery', sub: 'OutForDelivery_Other' },
+    SF1234567890: { status: 'InTransit', sub: 'InTransit_Other', events: ['InTransit_Arrival', 'InTransit_Other'] },
+  });
+  env.ctx.runAutoUpdates();
+  assert.equal(env.cell(2, 'status'), 'Customs');
+  assert.equal(env.cell(3, 'status'), 'Customs');
+});
+
+test('17TRACK: customs asking for papers, a lost box, and a delivered box are each reported once', () => {
+  const env = setUp();
+  env.props.set('TRACK17_API_KEY', 'k17');
+  const papers = orderAt(env, 1, 'In transit', 5, { shipTracking: 'PAPERS12345' });
+  const lost = orderAt(env, 2, 'Customs', 9, { shipTracking: 'LOST1234567', notes: 'big box' });
+  const arrived = orderAt(env, 3, 'Customs', 3, { shipTracking: 'HOME1234567' });
+  orderAt(env, 4, 'Customs', 3, { shipTracking: 'BOOKED12345', courier: 'Pathao', courierId: 'DL1' }); // already with the courier
+  env.fetchReply = track17Reply({
+    PAPERS12345: { status: 'InTransit', sub: 'InTransit_CustomsRequiringInformation' },
+    LOST1234567: { status: 'Exception', sub: 'Exception_Lost' },
+    HOME1234567: { status: 'Delivered', sub: 'Delivered_Other' },
+  });
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+
+  assert.equal(env.cell(2, 'status'), 'Customs'); // it is at customs, and needs a look
+  assert.equal(env.cell(2, 'notes'), 'যাচাই করুন: শিপমেন্ট "InTransit_CustomsRequiringInformation"');
+  assert.equal(env.cell(3, 'status'), 'Customs');
+  assert.equal(env.cell(3, 'notes'), 'big box | যাচাই করুন: শিপমেন্ট "Exception_Lost"');
+  assert.equal(env.cell(4, 'notes'), '');
+  assert.ok(!calls17(env, 'register').some((f) => /BOOKED/.test(f.opts.payload)));
+
+  const body = env.mails[0].body;
+  assert.match(env.mails[0].subject, /^⚠️ .*২টি দেখুন/);
+  assert.match(body, new RegExp(`${papers}: কাস্টমস শিপমেন্ট PAPERS12345-এর জন্য কাগজপত্র`));
+  assert.match(body, new RegExp(`${lost}: শিপমেন্ট LOST1234567-এ সমস্যা`));
+  assert.match(body, new RegExp(`📦 ${arrived}: 17TRACK বলছে শিপমেন্ট HOME1234567 ডেলিভারি হয়েছে`));
+
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.mails.length, 0);
+  assert.equal((env.cell(3, 'notes').match(/যাচাই করুন/g) || []).length, 1);
+});
+
+test('17TRACK: no key, or a number it refuses, is reported once and changes nothing', () => {
+  const env = setUp();
+  const id = orderAt(env, 1, 'In transit', 2, { shipTracking: 'ODD12345678' });
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.fetches.length, 0);
+  assert.match(env.mails[0].body, /TRACK17_API_KEY/);
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.mails.length, 0);
+
+  env.props.set('TRACK17_API_KEY', 'k17');
+  env.fetchReply = (url) =>
+    url.endsWith('/register')
+      ? { code: 200, body: { code: 0, data: { accepted: [], rejected: [{ number: 'ODD12345678', error: { code: -18019903, message: 'Carrier cannot be detected.' } }] } } }
+      : { code: 200, body: { code: 0, data: { accepted: [], rejected: [] } } };
+  env.ctx.runAutoUpdates();
+  assert.equal(env.cell(2, 'status'), 'In transit');
+  assert.match(env.mails[0].body, new RegExp(`${id}: 17TRACK শিপমেন্ট ODD12345678 নিতে পারেনি: Carrier cannot be detected.`));
+  assert.equal(calls17(env, 'gettrackinfo').length, 0); // not registered, so not asked
+  env.mails.length = 0;
+  env.ctx.runAutoUpdates();
+  assert.equal(env.mails.length, 0);
+
+  env.fetchReply = () => ({ code: 401, body: { code: -18010001, data: { errors: [{ code: -18010001, message: 'Invalid security key.' }] } } });
+  env.ctx.runAutoUpdates();
+  assert.match(env.mails[0].body, /17TRACK register: Invalid security key/);
 });

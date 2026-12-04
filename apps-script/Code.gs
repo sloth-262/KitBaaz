@@ -1032,7 +1032,7 @@ function onOpen() {
     .addItem('Turn on daily summary email', 'turnOnDailySummary')
     .addItem('Turn off daily summary email', 'turnOffDailySummary')
     .addSeparator()
-    .addItem('Check couriers and ACEBOTT emails now', 'runAutoUpdatesNow')
+    .addItem('Check shipments and couriers now', 'runAutoUpdatesNow')
     .addItem('Turn on automatic updates', 'turnOnAutoUpdates')
     .addItem('Turn off automatic updates', 'turnOffAutoUpdates')
     .addSeparator()
@@ -1505,15 +1505,15 @@ function runAutoUpdates() {
 // Menu: run now and show what happened.
 function runAutoUpdatesNow() {
   const report = autoUpdates_();
-  alert_(report.lines.length ? report.lines.join('\n\n') : 'Nothing new from ACEBOTT emails or the couriers.');
+  alert_(report.lines.length ? report.lines.join('\n\n') : 'Nothing new from ACEBOTT emails, 17TRACK or the couriers.');
 }
 
 function turnOnAutoUpdates() {
   removeAutoTriggers_();
   ScriptApp.newTrigger(AUTO_HANDLER).timeBased().everyHours(AUTO_EVERY_HOURS).create();
   alert_(
-    `Automatic updates are on: every ${AUTO_EVERY_HOURS} hours, KitBaaz reads ACEBOTT's shipping emails and asks the ` +
-      'couriers about parcels that are Out for delivery. You get an email when something changes.\n\n' +
+    `Automatic updates are on: every ${AUTO_EVERY_HOURS} hours, KitBaaz reads ACEBOTT's shipping emails, asks ` +
+      '17TRACK whether shipments have reached Bangladesh, and asks the couriers about parcels that are Out for delivery. You get an email when something changes.\n\n' +
       'Customer messages are not sent: send the new drafts from the sheet.',
   );
 }
@@ -1539,7 +1539,7 @@ function autoUpdates_() {
     const settings = readSettings_();
     const seen = seenProblems_();
     const out = { lines: [], changed: 0 };
-    [shippingFromEmails_, deliveriesFromCouriers_].forEach((step) => {
+    [shippingFromEmails_, customsFromTracking_, deliveriesFromCouriers_].forEach((step) => {
       try {
         step(sheet, cols, settings, seen, out);
       } catch (err) {
@@ -1691,6 +1691,153 @@ function trackingNumbers_(text, exclude) {
   ];
   patterns.forEach((re) => text.replace(re, (m, t) => add(t)));
   return found;
+}
+
+/* ---- Shipping tracking (17TRACK) -> Customs ---- */
+/* Only the shipping tracking number (and "BD") goes to 17TRACK, never the  */
+/* customer. A number is registered once (1 of 17TRACK's quota); reading    */
+/* its status again is free.                                                */
+
+const TRACK17_BASE = 'https://api.17track.net/track/v2.4';
+// Sub-statuses that mean the box is at Bangladesh's port or customs.
+const TRACK17_AT_CUSTOMS_ = [
+  'InTransit_Arrival',
+  'InTransit_CustomsProcessing',
+  'InTransit_CustomsReleased',
+  'InTransit_CustomsRequiringInformation',
+];
+// Main statuses that come after customs: the box is in Bangladesh.
+const TRACK17_PAST_CUSTOMS_ = ['AvailableForPickup', 'OutForDelivery', 'Delivered', 'DeliveryFailure'];
+// A person has to look: customs wants papers or duty, the parcel is stuck, lost, returned or no longer tracked.
+const TRACK17_PROBLEMS_ = ['Exception', 'DeliveryFailure', 'Expired'];
+const TRACK17_BATCH = 40; // 17TRACK takes at most 40 numbers per call
+
+// Rows In transit or Customs, with a Shipping tracking no. and no courier booked yet,
+// grouped by that number (one ACEBOTT box can hold several customers' kits).
+function waitingForCustoms_(sheet, cols) {
+  const last = sheet.getLastRow();
+  const rows = last < 2 ? [] : sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  const byNumber = {};
+  rows.forEach((values, i) => {
+    const get = (key) => values[cols[key] - 1];
+    const status = get('status');
+    const number = str_(get('shipTracking')).toUpperCase().replace(/\s+/g, '');
+    if (!str_(get('id')) || (status !== 'In transit' && status !== 'Customs') || !number || str_(get('courierId'))) return;
+    (byNumber[number] = byNumber[number] || []).push({ rowNum: i + 2, id: str_(get('id')), status: status });
+  });
+  return byNumber;
+}
+
+function customsFromTracking_(sheet, cols, settings, seen, out) {
+  const waiting = waitingForCustoms_(sheet, cols);
+  const numbers = Object.keys(waiting);
+  if (!numbers.length) return;
+  const key = prop_('TRACK17_API_KEY');
+  if (!key) {
+    seen.once('track17:no-key', () =>
+      out.lines.push(
+        '⚠️ শিপমেন্ট বাংলাদেশে পৌঁছালে নিজে থেকে Status "Customs" করতে Script properties-এ TRACK17_API_KEY দিন ' +
+          '(17TRACK API থেকে)। ততদিন Status নিজে বদলান।',
+      ),
+    );
+    return;
+  }
+  const ids = (number) => waiting[number].map((r) => r.id).join(', ');
+
+  // Register numbers 17TRACK has not been given yet. "Already registered" counts as done.
+  const props = PropertiesService.getScriptProperties();
+  let registered = [];
+  try {
+    registered = JSON.parse(props.getProperty('TRACK17_REGISTERED') || '[]');
+  } catch (err) {
+    registered = [];
+  }
+  const fresh = numbers.filter((n) => registered.indexOf(n) < 0);
+  for (let i = 0; i < fresh.length; i += TRACK17_BATCH) {
+    const data = track17_(key, 'register', fresh.slice(i, i + TRACK17_BATCH).map((n) => ({ number: n, destination_country: 'BD' })));
+    (data.accepted || []).forEach((a) => registered.push(String(a.number).toUpperCase()));
+    (data.rejected || []).forEach((r) => {
+      const n = String(r.number).toUpperCase();
+      if (r.error && Number(r.error.code) === -18019901) return registered.push(n); // already registered
+      if (!waiting[n]) return;
+      const why = r.error ? `${r.error.message} (${r.error.code})` : 'unknown';
+      seen.once(`track17:rejected:${n}:${r.error && r.error.code}`, () =>
+        out.lines.push(`⚠️ ${ids(n)}: 17TRACK শিপমেন্ট ${n} নিতে পারেনি: ${why}। Status "Customs" নিজে দিন।`),
+      );
+    });
+  }
+  props.setProperty('TRACK17_REGISTERED', JSON.stringify(registered.slice(-300)));
+
+  const known = numbers.filter((n) => registered.indexOf(n) >= 0);
+  for (let i = 0; i < known.length; i += TRACK17_BATCH) {
+    const data = track17_(key, 'gettrackinfo', known.slice(i, i + TRACK17_BATCH).map((n) => ({ number: n })));
+    // Rejected here mostly means "no tracking info yet" (-18019909): wait for the next run.
+    (data.accepted || []).forEach((a) => {
+      const n = String(a.number).toUpperCase();
+      if (waiting[n]) customsStep_(sheet, cols, settings, seen, out, n, waiting[n], shipmentState_(a.track_info));
+    });
+  }
+}
+
+// What 17TRACK knows about one number: { status, sub, atCustoms }.
+function shipmentState_(info) {
+  const latest = (info && info.latest_status) || {};
+  const status = str_(latest.status);
+  const sub = str_(latest.sub_status);
+  const providers = (info && info.tracking && info.tracking.providers) || [];
+  // The latest event can be a later step ("InTransit_Other" after customs), so earlier events count too.
+  const passedCustoms = providers.some((p) =>
+    (p.events || []).some((e) => TRACK17_AT_CUSTOMS_.indexOf(str_(e.sub_status)) >= 0),
+  );
+  const atCustoms = TRACK17_AT_CUSTOMS_.indexOf(sub) >= 0 || TRACK17_PAST_CUSTOMS_.indexOf(status) >= 0 || passedCustoms;
+  return { status: status, sub: sub, atCustoms: atCustoms };
+}
+
+function customsStep_(sheet, cols, settings, seen, out, number, rows, state) {
+  const ids = rows.map((r) => r.id).join(', ');
+  const said = state.sub || state.status;
+
+  if (state.atCustoms) {
+    const moving = rows.filter((r) => r.status === 'In transit');
+    moving.forEach((r) => setStatusByScript_(sheet, cols, r.rowNum, 'Customs', settings));
+    if (moving.length) {
+      out.changed += moving.length;
+      out.lines.push(
+        `✅ ${moving.map((r) => r.id).join(', ')}: শিপমেন্ট ${number} বাংলাদেশে পৌঁছেছে (17TRACK: ${said})। Status "Customs" করা হয়েছে।`,
+      );
+    }
+  }
+
+  const needsInfo = state.sub === 'InTransit_CustomsRequiringInformation';
+  if (needsInfo || TRACK17_PROBLEMS_.indexOf(state.status) >= 0) {
+    seen.once(`track17:${number}:${said}`, () => {
+      const flag = `যাচাই করুন: শিপমেন্ট "${said}"`;
+      rows.forEach((r) => {
+        const notes = sheet.getRange(r.rowNum, cols.notes);
+        if (String(notes.getValue()).indexOf(flag) < 0) notes.setValue(str_(notes.getValue()) ? `${notes.getValue()} | ${flag}` : flag);
+      });
+      out.lines.push(
+        needsInfo
+          ? `⚠️ ${ids}: কাস্টমস শিপমেন্ট ${number}-এর জন্য কাগজপত্র বা তথ্য চাইছে (17TRACK: ${said})। ক্যারিয়ার বা কাস্টমসের সাথে যোগাযোগ করুন।`
+          : `⚠️ ${ids}: শিপমেন্ট ${number}-এ সমস্যা (17TRACK: ${said})। 17TRACK-এ দেখে ক্যারিয়ারের সাথে কথা বলুন।`,
+      );
+    });
+  } else if (state.status === 'Delivered') {
+    seen.once(`track17:delivered:${number}`, () =>
+      out.lines.push(
+        `📦 ${ids}: 17TRACK বলছে শিপমেন্ট ${number} ডেলিভারি হয়েছে। বাক্স হাতে পেলে রো-গুলো সিলেক্ট করে KitBaaz > Book courier দিন।`,
+      ),
+    );
+  }
+}
+
+// One 17TRACK call. Returns its data ({ accepted, rejected }); throws if the whole call failed.
+function track17_(key, endpoint, items) {
+  const res = callJson_('post', `${TRACK17_BASE}/${endpoint}`, { '17token': key }, items);
+  if (res.code === 200 && res.body && Number(res.body.code) === 0 && res.body.data) return res.body.data;
+  const d = res.body && res.body.data;
+  const err = d && d.errors && d.errors[0];
+  throw new Error(`17TRACK ${endpoint}: ${err ? `${err.message} (${err.code})` : apiError_(res)}`);
 }
 
 /* ---- Couriers ---- */
@@ -1866,12 +2013,14 @@ function planBooking_(rowNums) {
     if (str_(get('courierId'))) return skipped.push(`${id}: already booked (${get('courier')} ${get('courierId')})`);
     const courier = str_(get('courier')) || str_(s['Default courier']);
     if (COURIERS.indexOf(courier) < 0) return skipped.push(`${id}: Courier must be Steadfast, Pathao or RedX`);
+    const phone = phone_(get('phone'));
+    if (!phone) return skipped.push(`${id}: Phone "${str_(get('phone'))}" is not a Bangladesh mobile number (01XXXXXXXXX)`);
     const price = Number(get('price')) || 0;
     ready.push({
       rowNum: r,
       id: id,
       customer: str_(get('customer')),
-      phone: String(get('phone')),
+      phone: phone,
       address: str_(get('address')),
       quantity: Number(get('quantity')) || 1,
       kit: str_(get('kit')),
@@ -2135,8 +2284,9 @@ function readSettings_() {
 }
 
 function waLink_(phone, text) {
+  const mobile = phone_(phone);
   const digits = String(phone).replace(/\D/g, '');
-  const intl = digits.startsWith('0') ? `88${digits}` : digits;
+  const intl = mobile ? `88${mobile}` : digits.startsWith('0') ? `88${digits}` : digits;
   return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
 }
 
@@ -2166,6 +2316,19 @@ function colLetter_(n) {
 
 function str_(v) {
   return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+}
+
+// A Bangladesh mobile number as 01XXXXXXXXX, or '' if it is not one. Same rules as the
+// website, plus the leading 0 Sheets drops when a number is typed into a plain cell
+// (01712345678 -> 1712345678).
+function phone_(v) {
+  let digits = str_(v)
+    .replace(/[০-৯]/g, (d) => String(BN_DIGITS_.indexOf(d)))
+    .replace(/[\s\-().]/g, '');
+  if (digits.charAt(0) === '+') digits = digits.slice(1);
+  if (digits.indexOf('880') === 0) digits = `0${digits.slice(3)}`;
+  if (/^1[3-9]\d{8}$/.test(digits)) digits = `0${digits}`;
+  return /^01[3-9]\d{8}$/.test(digits) ? digits : '';
 }
 
 function isPositiveInt_(v) {

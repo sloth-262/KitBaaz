@@ -176,7 +176,8 @@ Customers see where their kit is at `/track` on the website, using a **Tracking 
    (only for you; customers don't see it) and set Status to `Ordered from supplier`.
 3. When ACEBOTT ships, paste their shipping tracking number into **Shipping tracking no.** and set
    Status to `In transit`. The tracking page links it to 17TRACK, which shows where the package is.
-4. `Customs` when it reaches Bangladesh. Then book home delivery (see **Booking the courier** below),
+4. `Customs` when it reaches Bangladesh. With a 17TRACK key, Automatic updates does this for you
+   (see below). Then book home delivery (see **Booking the courier** below),
    or book in the courier's app and fill in **Courier** and **Courier tracking ID** yourself. The
    page links to the courier's own live tracking.
 5. `Delivered` when it arrives.
@@ -207,7 +208,9 @@ For each row booked, the sheet:
 - updates the WhatsApp draft with the courier and the tracking link. Send it.
 
 The amount to collect (COD) is **Price − Advance paid**. Rows that are still `Pre-order`, already
-booked or delivered are skipped, with the reason shown.
+booked or delivered are skipped, with the reason shown. So is a row whose **Phone** is not a
+Bangladesh mobile number. A number that lost its first 0 when typed into the sheet (`1712345678`)
+is fine: the 0 is put back.
 
 Each courier needs its merchant API keys, from that courier's merchant panel, in **Script properties**:
 
@@ -257,6 +260,14 @@ Every 2 hours the script moves orders forward by itself:
   row with that ACEBOTT order no.: it writes in the tracking number, sets **In transit** and updates
   the message draft. An email it can't read for sure (no tracking number, or more than one) is
   reported once and changes nothing.
+- **Shipment reaches Bangladesh → Customs.** For rows that are **In transit** with a **Shipping
+  tracking no.** and no courier yet, it asks 17TRACK where that number is. Only the number (and the
+  country, BD) goes to 17TRACK, never the customer. When 17TRACK says the box has arrived at the
+  destination port, is in customs, or is past it, every row with that number gets **Customs** and a
+  new message draft. Also reported once, with "যাচাই করুন" in Notes:
+  customs asking for papers or duty, a lost, delayed, returned or failed shipment, or 17TRACK no longer
+  tracking it. When 17TRACK says the box was delivered (to you), you get a reminder to book the courier.
+  This needs `TRACK17_API_KEY` (below). Without it, set `Customs` yourself.
 - **Courier says delivered → Delivered.** For rows that are **Out for delivery** with a Courier and a
   Courier tracking ID, it asks Steadfast, Pathao or RedX for the parcel's status, using the same keys
   as booking. A delivered parcel gets **Delivered** and a Delivery date. A returned, cancelled or partly
@@ -270,11 +281,16 @@ Customer messages are never sent: send the new drafts from the sheet as usual.
   Script has no read-only option for this. The script only searches with the **ACEBOTT email search**
   setting and reads what that finds. It never sends, deletes, labels or changes any email; alerts
   still go out the usual way.
-- **Try it now:** KitBaaz > **Check couriers and ACEBOTT emails now** shows what it did.
+- **Try it now:** KitBaaz > **Check shipments and couriers now** shows what it did.
 - **Turn it off:** KitBaaz > **Turn off automatic updates**.
 - **ACEBOTT emails not found?** Open one of their shipping emails in Gmail, check who it's from,
   and change **ACEBOTT email search** to match (for example `from:shop@acebott.com newer_than:30d`).
 - **Typing the ACEBOTT order no.** Type it as it appears in their email. The `#` sign doesn't matter.
+- **17TRACK key:** make a free account at [api.17track.net](https://api.17track.net), copy the
+  **Security Key** from Settings, and add it as Script property `TRACK17_API_KEY`. A new account gets
+  200 free tracking numbers, once. Each shipment from ACEBOTT uses one, however many kits are in the
+  box, and checking it again is free. If 17TRACK can't tell which carrier a number belongs to, you
+  get an email: set `Customs` yourself for that one.
 
 ## Optional: Telegram alerts
 
@@ -292,6 +308,8 @@ Customer messages are never sent: send the new drafts from the sheet as usual.
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | you (optional) | Telegram alerts |
 | `AGENT_WEBHOOK_URL`, `AGENT_WEBHOOK_SECRET` | you (Day 5) | `order.created` and `payment.claimed` events for the agent |
 | Courier keys (see Booking the courier) | Shakil | Book courier, and the Delivered check in Automatic updates |
+| `TRACK17_API_KEY` | Shakil (optional) | 17TRACK Security Key: sets Customs in Automatic updates |
+| `TRACK17_REGISTERED` | the script | Shipping numbers already given to 17TRACK, so none is paid for twice. Do not edit. |
 | `PATHAO_TOKEN`, `PATHAO_TOKEN_UNTIL` | the script | Pathao login, renewed every few days. Do not edit. |
 | `AUTO_REPORTED` | the script | Problems Automatic updates has already emailed about, so each is sent once. Do not edit. |
 | `seq_YYMMDD` | the script | Order number counter per day. Do not edit. |
