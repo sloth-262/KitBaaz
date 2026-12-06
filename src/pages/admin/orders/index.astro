@@ -1,0 +1,72 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import OrderRows from '../../../components/OrderRows.astro';
+import { listOrders, loadProblem, STATUSES, type OrderRow } from '../../../lib/admin-orders';
+import { toEnDigits } from '../../../lib/order';
+import { toBnDigits } from '../../../lib/bn';
+
+export const prerender = false;
+
+const PER_PAGE = 50;
+const q = (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80);
+const status = Astro.url.searchParams.get('status') ?? '';
+
+let all: OrderRow[] = [];
+let problem = '';
+try {
+  all = await listOrders();
+} catch (err) {
+  console.error('Admin: could not list orders', err);
+  problem = loadProblem(err);
+}
+
+// Finds names, phone numbers, order IDs, tracking IDs, TrxIDs and kits.
+const plain = (s: string) => toEnDigits(s).toLowerCase().replace(/[\s\-]/g, '');
+const wanted = plain(q);
+const found = all.filter(
+  (o) =>
+    (!status || o.status === status) &&
+    (!wanted || [o.customer, o.phone, o.id, o.trackingId, o.trxId, o.kit].some((v) => plain(v).includes(wanted))),
+);
+const pages = Math.max(1, Math.ceil(found.length / PER_PAGE));
+const page = Math.min(pages, Math.max(1, Math.floor(Number(Astro.url.searchParams.get('page'))) || 1));
+const shown = found.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+const pageLink = (n: number) => `?${new URLSearchParams({ q, status, page: String(n) })}`;
+const count = (id: string) => all.filter((o) => o.status === id).length;
+---
+
+<Admin title="অর্ডার" section="orders">
+  <h1>অর্ডার</h1>
+  <form class="filters" method="get">
+    <input type="search" name="q" value={q} placeholder="নাম, ফোন, অর্ডার নম্বর বা TrxID" aria-label="খুঁজুন" />
+    <select name="status" aria-label="স্ট্যাটাস">
+      <option value="">সব স্ট্যাটাস</option>
+      {
+        STATUSES.map((s) => (
+          <option value={s.id} selected={s.id === status}>
+            {s.label} ({toBnDigits(count(s.id))})
+          </option>
+        ))
+      }
+    </select>
+    <button class="btn btn--outline">খুঁজুন</button>
+  </form>
+  {
+    problem ? (
+      <p class="alert" role="alert">{problem}</p>
+    ) : (
+      <section class="card">
+        <p class="muted">{toBnDigits(found.length)}টি অর্ডার</p>
+        <OrderRows orders={shown} />
+      </section>
+    )
+  }
+  {
+    pages > 1 && (
+      <nav class="actions" aria-label="পাতা">
+        {page > 1 && <a class="btn btn--outline" href={pageLink(page - 1)}>নতুনগুলো</a>}
+        {page < pages && <a class="btn btn--outline" href={pageLink(page + 1)}>আরও পুরোনো</a>}
+      </nav>
+    )
+  }
+</Admin>

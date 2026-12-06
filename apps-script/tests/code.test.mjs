@@ -1183,3 +1183,140 @@ test('17TRACK: no key, or a number it refuses, is reported once and changes noth
   env.ctx.runAutoUpdates();
   assert.match(env.mails[0].body, /17TRACK register: Invalid security key/);
 });
+
+/* ---------------- admin page ---------------- */
+
+const admin = (env, action, body = {}) => post(env, { secret: env.secret, action, ...body });
+const adminGet = (env, orderId) => admin(env, 'adminOrder', { orderId }).order;
+function adminOrderReady(over) {
+  const env = setUp();
+  const { orderId } = post(env, { secret: env.secret, order: order(over) });
+  return { env, orderId };
+}
+
+test('admin: needs the website secret', () => {
+  const { env, orderId } = adminOrderReady();
+  for (const action of ['adminOrders', 'adminOrder', 'adminUpdate', 'adminBook']) {
+    assert.deepEqual(post(env, { secret: 'nope', action, orderId }), { ok: false, error: 'forbidden' });
+  }
+});
+
+test('admin: lists orders newest first, with what each one waits for', () => {
+  const env = setUp();
+  const first = orderAt(env, 1, 'Pre-order', 0, { trxId: 'BKX12345', claimedAt: new Date() });
+  const second = orderAt(env, 2, 'Customs', 2);
+  const { orders } = admin(env, 'adminOrders');
+  assert.deepEqual(orders.map((o) => o.id), [second, first]);
+  assert.deepEqual(orders.map((o) => o.tasks), [['customs'], ['check']]);
+  assert.equal(orders[0].days, 2);
+  assert.equal(orders[0].address, undefined); // the list does not carry addresses
+});
+
+test('admin: confirming the advance does what editing the Status cell does', () => {
+  const { env, orderId } = adminOrderReady();
+  const before = adminGet(env, orderId);
+  const res = admin(env, 'adminUpdate', { orderId, rev: before.rev, changes: { status: 'Advance received' } });
+  assert.deepEqual(res, { ok: true, changed: ['status'] });
+  assert.equal(env.cell(2, 'advancePaid'), 4500);
+  const after = adminGet(env, orderId);
+  assert.match(after.trackingId, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.match(after.history.at(-1), /Advance received$/);
+  assert.match(after.message, /আপনার অগ্রিম ৳ ৪,৫০০ পেয়েছি/);
+  assert.ok(after.whatsapp.startsWith('https://wa.me/8801712345678?text='));
+  assert.equal(after.balance, 4500);
+});
+
+test('admin: a typed advance amount is kept', () => {
+  const { env, orderId } = adminOrderReady();
+  const { rev } = adminGet(env, orderId);
+  admin(env, 'adminUpdate', { orderId, rev, changes: { advancePaid: '5000', status: 'Advance received' } });
+  assert.equal(env.cell(2, 'advancePaid'), 5000);
+  assert.equal(adminGet(env, orderId).balance, 4000);
+});
+
+test('admin: an old page cannot overwrite newer changes', () => {
+  const { env, orderId } = adminOrderReady();
+  const { rev } = adminGet(env, orderId);
+  env.orders.set(2, env.cols.notes, 'written in the Sheet');
+  assert.equal(admin(env, 'adminUpdate', { orderId, rev, changes: { notes: 'old page' } }).error, 'changed');
+  assert.equal(admin(env, 'adminBook', { orderId, rev, courier: 'Steadfast' }).error, 'changed');
+  assert.equal(env.cell(2, 'notes'), 'written in the Sheet');
+});
+
+test('admin: wrong values are refused and nothing is saved', () => {
+  const { env, orderId } = adminOrderReady();
+  const { rev } = adminGet(env, orderId);
+  const bad = { status: 'Lost', phone: '123', customer: ' ', quantity: '0', price: '-5', advancePaid: '1.5', courier: 'DHL', eta: '2026-99-99' };
+  const res = admin(env, 'adminUpdate', { orderId, rev, changes: { ...bad, notes: 'fine' } });
+  assert.equal(res.error, 'invalid');
+  assert.deepEqual(res.fields.sort(), Object.keys(bad).sort());
+  assert.equal(env.cell(2, 'notes'), '');
+  assert.deepEqual(admin(env, 'adminUpdate', { orderId, rev, changes: { advancePaid: '9001' } }).fields, ['advancePaid']);
+  // Columns that are not on the list cannot be changed.
+  assert.deepEqual(admin(env, 'adminUpdate', { orderId, rev, changes: { id: 'KB-X', trackingId: 'AAAA' } }).changed, []);
+  assert.equal(env.cell(2, 'id'), orderId);
+});
+
+test('admin: edits reach the row; the date and text numbers survive a round trip', () => {
+  const { env, orderId } = adminOrderReady();
+  const { rev } = adminGet(env, orderId);
+  const changes = { phone: '+880 1812-345678', eta: '2026-12-20', shipTracking: '00123', notes: 'দুই\nলাইন' };
+  assert.equal(admin(env, 'adminUpdate', { orderId, rev, changes }).ok, true);
+  assert.equal(env.cell(2, 'phone'), '01812345678');
+  assert.ok(isDate(env.cell(2, 'eta')));
+  assert.equal(env.orders.formats.get(`2,${env.cols.shipTracking}`), '@');
+  const { values, rev: rev2 } = adminGet(env, orderId);
+  assert.equal(values.eta, '2026-12-20');
+  assert.equal(values.notes, 'দুই\nলাইন');
+  // Saving the same form again changes nothing.
+  assert.deepEqual(admin(env, 'adminUpdate', { orderId, rev: rev2, changes: values }).changed, []);
+});
+
+test('text that looks like a formula is stored as text, from customers and from the admin page', () => {
+  const { env, orderId } = adminOrderReady({ name: '=IMPORTDATA("https://example.com")', address: '+1+1 road, long address' });
+  assert.equal(env.cell(2, 'customer'), ' =IMPORTDATA("https://example.com")');
+  assert.ok(env.cell(2, 'address').startsWith(' +1+1'));
+  const { rev } = adminGet(env, orderId);
+  admin(env, 'adminUpdate', { orderId, rev, changes: { notes: '=1+1' } });
+  assert.equal(env.cell(2, 'notes'), ' =1+1');
+  assert.equal(adminGet(env, orderId).values.notes, '=1+1');
+});
+
+test('admin: booking creates one parcel, even if sent twice', () => {
+  const env = setUp();
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  const orderId = readyToShip(env);
+  env.fetches.length = 0;
+  env.fetchReply = () => ({ code: 200, body: { status: 200, consignment: { consignment_id: 1, tracking_code: 'SF1' } } });
+  const { rev } = adminGet(env, orderId);
+  assert.deepEqual(admin(env, 'adminBook', { orderId, rev, courier: 'Steadfast' }), { ok: true, courierId: 'SF1' });
+  assert.equal(admin(env, 'adminBook', { orderId, rev, courier: 'Steadfast' }).error, 'changed'); // second tap
+  const again = adminGet(env, orderId);
+  assert.equal(admin(env, 'adminBook', { orderId, rev: again.rev, courier: 'Steadfast' }).error, 'not_ready');
+  assert.equal(env.fetches.length, 1);
+  assert.equal(again.values.status, 'Out for delivery');
+});
+
+test('admin: a refused or unready booking leaves the order alone and says why', () => {
+  const env = setUp();
+  const orderId = readyToShip(env);
+  const { rev } = adminGet(env, orderId);
+  const res = admin(env, 'adminBook', { orderId, rev, courier: 'Steadfast' });
+  assert.equal(res.error, 'courier_refused');
+  assert.match(res.detail, /STEADFAST_API_KEY/);
+  assert.equal(env.cell(2, 'status'), 'Customs');
+  assert.equal(admin(env, 'adminBook', { orderId, rev, courier: 'DHL' }).error, 'invalid');
+});
+
+test('booking from the menu: a row booked meanwhile is not booked again', () => {
+  const env = setUp();
+  env.props.set('STEADFAST_API_KEY', 'k');
+  env.props.set('STEADFAST_SECRET_KEY', 's');
+  readyToShip(env);
+  env.run('this.plan = planBooking_([2])'); // the "Book courier?" question is open...
+  env.orders.set(2, env.cols.courierId, 'SF-ADMIN'); // ...and the admin page books it
+  env.fetches.length = 0;
+  assert.match(env.run('bookRows_(plan.ready)')[0], /^✗ .*already booked/);
+  assert.equal(env.fetches.length, 0);
+});

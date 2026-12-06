@@ -20,3 +20,13 @@ PUBLIC_TURNSTILE_SITE_KEY=
 SSLCOMMERZ_STORE_ID=
 SSLCOMMERZ_STORE_PASSWORD=
 SSLCOMMERZ_SANDBOX=true
+
+# Admin page (/admin): Google sign-in, then this password. See README.md.
+# Locally, leave the two Google values empty to sign in with the password only.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ADMIN_PASSWORD=
+
+# To try the admin page without touching the live Sheet: run "npm run fake-sheet" and use
+#   ORDER_WEBHOOK_URL=http://localhost:8799
+#   ORDER_WEBHOOK_SECRET=fake-sheet-secret

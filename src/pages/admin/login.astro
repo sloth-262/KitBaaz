@@ -1,0 +1,61 @@
+---
+import Admin from '../../layouts/Admin.astro';
+import { adminConfigured, currentAdmin, readCookie, safeNext, skipGoogle } from '../../lib/admin-auth';
+
+export const prerender = false;
+
+const next = safeNext(Astro.url.searchParams.get('next'));
+if (await currentAdmin(Astro.cookies)) return Astro.redirect(next, 303);
+
+const ERRORS: Record<string, string> = {
+  expired: 'সময় শেষ হয়ে গেছে। আবার শুরু করুন।',
+  google: 'Google দিয়ে সাইন ইন হয়নি। আবার চেষ্টা করুন।',
+  email: 'এই Google অ্যাকাউন্টের অনুমতি নেই। KitBaaz-এর অ্যাকাউন্ট বেছে নিন।',
+  wrong: 'পাসওয়ার্ড ঠিক নয়।',
+  locked: 'অনেকবার ভুল পাসওয়ার্ড দেওয়া হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।',
+};
+const code = Astro.url.searchParams.get('e') ?? '';
+const ready = adminConfigured();
+const step = ready && !skipGoogle() ? await readCookie(Astro.cookies, 'password') : null;
+const askPassword = ready && (skipGoogle() || Boolean(step));
+---
+
+<Admin title="লগ ইন">
+  <div class="card login">
+    <h1>অ্যাডমিন লগ ইন</h1>
+    {ERRORS[code] && <p class="alert" role="alert">{ERRORS[code]}</p>}
+    {code === 'out' && <p class="notice">লগ আউট হয়েছে।</p>}
+    {!ready && <p>অ্যাডমিন পাতা এখনো চালু করা হয়নি।</p>}
+    {
+      ready && !askPassword && (
+        <form method="post" action="/admin/auth/google">
+          <p class="muted">ধাপ ১: KitBaaz-এর Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।</p>
+          <input type="hidden" name="next" value={next} />
+          <button class="btn btn--primary btn--block">Google দিয়ে সাইন ইন</button>
+        </form>
+      )
+    }
+    {
+      askPassword && (
+        <form method="post" action="/admin/auth/password">
+          {step && <p class="muted">ধাপ ২: {step.email}-এর জন্য অ্যাডমিন পাসওয়ার্ড দিন।</p>}
+          <input type="hidden" name="next" value={next} />
+          <div class="field">
+            <label for="password">পাসওয়ার্ড</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
+          </div>
+          <div class="actions">
+            <button class="btn btn--primary btn--block">লগ ইন</button>
+          </div>
+        </form>
+      )
+    }
+  </div>
+</Admin>
+
+<style>
+  .login {
+    max-width: 420px;
+    margin: 24px auto;
+  }
+</style>

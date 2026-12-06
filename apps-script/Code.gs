@@ -3,6 +3,7 @@
  *
  * - doPost: receives orders from the website (/api/order) and adds a row.
  * - onEdit: when Status or Advance paid changes, refreshes the customer message draft.
+ * - Admin page (/admin on the website): reads and changes orders through doPost too.
  * - KitBaaz menu: set up the sheet, send a test order, show the website secret.
  * - Daily summary email (time trigger): what is waiting for Shakil each day.
  * - Automatic updates (time trigger): shipping numbers from ACEBOTT's emails,
@@ -168,6 +169,8 @@ function doPost(e) {
     // Everything the website reads from the Sheet, in one call: payment details and kit prices.
     return json_({ ok: true, payments: paymentInfo_(readSettings_()), prices: readPrices_(body.kits) });
   }
+
+  if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS_, body.action)) return handleAdmin_(body);
 
   const problem = checkOrder_(body.order);
   if (problem) return json_({ ok: false, error: problem });
@@ -347,9 +350,9 @@ function saveOrder_(o) {
   const row = {
     id: nextOrderId_(now),
     date: now,
-    customer: str_(o.name),
+    customer: safeText_(o.name),
     phone: String(o.phone),
-    address: district ? `${str_(o.address)}, ${district}` : str_(o.address),
+    address: safeText_(district ? `${str_(o.address)}, ${district}` : o.address),
     kit: kit,
     quantity: Number(o.quantity),
     price: Number(o.total),
@@ -643,6 +646,204 @@ function notifyOnlinePayment_(r) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Admin page (/admin on the website). The website checks who is       */
+/* signed in; here the website secret has already been checked.        */
+/* ------------------------------------------------------------------ */
+
+const ADMIN_ACTIONS_ = {
+  adminOrders: { run: () => adminOrders_() },
+  adminOrder: { run: (body) => adminOrder_(body.orderId) },
+  adminUpdate: { run: (body) => adminUpdate_(body), writes: true },
+  adminBook: { run: (body) => adminBook_(body), writes: true },
+};
+
+function handleAdmin_(body) {
+  const action = ADMIN_ACTIONS_[body.action];
+  const lock = action.writes ? LockService.getScriptLock() : null;
+  if (lock && !lock.tryLock(15000)) return json_({ ok: false, error: 'busy' });
+  try {
+    const reply = action.run(body);
+    if (lock) SpreadsheetApp.flush(); // saved before the next change may start
+    return json_(reply);
+  } catch (err) {
+    console.error(`${body.action} failed`, err);
+    return json_({ ok: false, error: 'failed' });
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+// Every order, newest first, with only what the lists show.
+function adminOrders_() {
+  const sheet = ordersSheet_();
+  const cols = cols_(sheet);
+  const last = sheet.getLastRow();
+  const rows = last < 2 ? [] : sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  const now = new Date();
+  const orders = [];
+  rows.forEach((values) => {
+    const get = (key) => values[cols[key] - 1];
+    if (!str_(get('id'))) return;
+    const waiting = waitingFor_(get, now);
+    orders.push({
+      id: str_(get('id')),
+      date: isDate_(get('date')) ? get('date').toISOString() : null,
+      customer: str_(get('customer')),
+      phone: phone_(get('phone')) || str_(get('phone')),
+      kit: str_(get('kit')),
+      quantity: Number(get('quantity')) || 1,
+      price: Number(get('price')) || 0,
+      advanceDue: Number(get('advanceDue')) || 0,
+      advancePaid: Number(get('advancePaid')) || 0,
+      payment: str_(get('payment')),
+      trxId: str_(get('trxId')),
+      trackingId: str_(get('trackingId')),
+      status: str_(get('status')),
+      source: str_(get('source')),
+      days: waiting.days,
+      tasks: waiting.tasks,
+    });
+  });
+  return { ok: true, orders: orders.reverse() };
+}
+
+// What the admin page can change on an order. Returns the cleaned value to put
+// in the cell, or undefined if the typed value is not allowed.
+const adminText_ = (max) => (v) => (str_(v).length <= max ? safeText_(v) : undefined);
+const adminNeeded_ = (max) => (v) => (str_(v) ? adminText_(max)(v) : undefined);
+const adminWhole_ = (min) => (v) => (/^\d{1,8}$/.test(str_(v)) && Number(v) >= min ? Number(v) : undefined);
+const ADMIN_FIELDS_ = {
+  customer: adminNeeded_(80),
+  phone: (v) => phone_(v) || undefined,
+  address: adminNeeded_(400),
+  quantity: adminWhole_(1),
+  price: adminWhole_(1),
+  advanceDue: adminWhole_(0),
+  advancePaid: (v) => (str_(v) === '' ? '' : adminWhole_(0)(v)),
+  notes: adminText_(2000),
+  supplierOrder: adminText_(60),
+  shipTracking: adminText_(60),
+  courier: (v) => (str_(v) === '' || COURIERS.indexOf(v) >= 0 ? str_(v) : undefined),
+  courierId: adminText_(60),
+  eta: (v) => {
+    if (str_(v) === '') return '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str_(v));
+    const day = m ? parseDay_(`${m[3]}/${m[2]}/${m[1]}`) : null;
+    return day && !isNaN(day.getTime()) ? day : undefined;
+  },
+  status: (v) => (STATUSES.indexOf(v) >= 0 ? v : undefined),
+};
+// Kept as typed, so Sheets does not turn them into numbers and drop zeros.
+const ADMIN_TEXT_CELLS_ = ['phone', 'supplierOrder', 'shipTracking', 'courierId'];
+
+// The editable values the way the admin form shows them (all strings).
+function adminValues_(get) {
+  const out = {};
+  Object.keys(ADMIN_FIELDS_).forEach((key) => {
+    const v = get(key);
+    if (key === 'phone') out[key] = phone_(v) || str_(v);
+    else if (key === 'eta') out[key] = isDate_(v) ? dayText_(v).split('/').reverse().join('-') : '';
+    else out[key] = str_(v);
+  });
+  return out;
+}
+
+// Changes when anything the admin acts on changes. The page sends back the one
+// it was showing, so an old page (or a second tap) cannot overwrite newer
+// changes from the Sheet, a payment or the automatic updates.
+function adminRev_(get) {
+  const text = JSON.stringify([adminValues_(get), str_(get('trxId')), str_(get('paidFrom'))]);
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < text.length; i++) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    h2 = (Math.imul(h2, 33) + text.charCodeAt(i)) >>> 0;
+  }
+  return `${h1.toString(16)}-${h2.toString(16)}`;
+}
+
+function adminOrder_(orderId) {
+  const found = findOrderRow_(orderId);
+  if (!found) return { ok: false, error: 'not_found' };
+  const get = found.get;
+  const waiting = waitingFor_(get, new Date());
+  const price = Number(get('price')) || 0;
+  const message = str_(get('message'));
+  return {
+    ok: true,
+    order: {
+      id: str_(get('id')),
+      rev: adminRev_(get),
+      values: adminValues_(get),
+      date: isDate_(get('date')) ? get('date').toISOString() : null,
+      deliveredAt: isDate_(get('deliveryDate')) ? get('deliveryDate').toISOString() : null,
+      kit: str_(get('kit')),
+      balance: Math.max(0, price - (Number(get('advancePaid')) || 0)), // what the courier collects
+      payment: str_(get('payment')),
+      trxId: str_(get('trxId')),
+      paidFrom: str_(get('paidFrom')),
+      claimedAt: isDate_(get('claimedAt')) ? get('claimedAt').toISOString() : null,
+      trackingId: str_(get('trackingId')),
+      source: str_(get('source')),
+      history: String(get('history') || '').split('\n').filter(Boolean),
+      message: message,
+      whatsapp: message ? waLink_(get('phone'), message) : null,
+      defaultCourier: str_(get('courier')) || str_(readSettings_()['Default courier']),
+      rowUrl: rowUrl_(found.rowNum),
+      days: waiting.days,
+      tasks: waiting.tasks,
+    },
+  };
+}
+
+// body: { orderId, rev, changes: { field: typed value } }
+function adminUpdate_(body) {
+  const found = findOrderRow_(body.orderId);
+  if (!found) return { ok: false, error: 'not_found' };
+  const { sheet, cols, rowNum, get } = found;
+  if (body.rev !== adminRev_(get)) return { ok: false, error: 'changed' };
+
+  const now = adminValues_(get);
+  const typed = body.changes || {};
+  const write = {};
+  const bad = [];
+  Object.keys(ADMIN_FIELDS_).forEach((key) => {
+    if (!Object.prototype.hasOwnProperty.call(typed, key) || str_(typed[key]) === now[key]) return;
+    const value = ADMIN_FIELDS_[key](typed[key]);
+    if (value === undefined) bad.push(key);
+    else write[key] = value;
+  });
+  const after = (key) => Number(key in write ? write[key] : get(key)) || 0;
+  if (!bad.length && 'advanceDue' in write && after('advanceDue') > after('price')) bad.push('advanceDue');
+  if (!bad.length && 'advancePaid' in write && after('advancePaid') > after('price')) bad.push('advancePaid');
+  if (bad.length) return { ok: false, error: 'invalid', fields: bad };
+
+  Object.keys(write).forEach((key) => {
+    if (key === 'status') return;
+    const cell = sheet.getRange(rowNum, cols[key]);
+    if (ADMIN_TEXT_CELLS_.indexOf(key) >= 0) format_(cell, '@');
+    cell.setValue(write[key]);
+  });
+  // Last, so the new message draft has the other changes in it.
+  if (write.status) setStatusByScript_(sheet, cols, rowNum, write.status, readSettings_());
+  else if (Object.keys(write).length) refreshMessage_(sheet, cols, rowNum, readSettings_());
+  return { ok: true, changed: Object.keys(write) };
+}
+
+// body: { orderId, rev, courier }. Creates a real parcel with the courier.
+function adminBook_(body) {
+  const found = findOrderRow_(body.orderId);
+  if (!found) return { ok: false, error: 'not_found' };
+  if (body.rev !== adminRev_(found.get)) return { ok: false, error: 'changed' };
+  if (COURIERS.indexOf(body.courier) < 0) return { ok: false, error: 'invalid', fields: ['courier'] };
+  const plan = planBooking_([found.rowNum], body.courier);
+  if (!plan.ready.length) return { ok: false, error: 'not_ready', detail: plan.skipped[0] || '' };
+  const result = bookParcel_(found.sheet, found.cols, readSettings_(), plan.ready[0]);
+  if (!result.id) return { ok: false, error: 'courier_refused', detail: str_(result.error) };
+  return { ok: true, courierId: String(result.id) };
+}
+
+/* ------------------------------------------------------------------ */
 /* Tracking page (the website asks with a Tracking ID)                */
 /* Only what the customer needs: no name, phone or address.           */
 /* ------------------------------------------------------------------ */
@@ -737,7 +938,7 @@ function refreshMessage_(sheet, cols, rowNum, settings) {
 /* ------------------------------------------------------------------ */
 
 function buildMessage_(o, s) {
-  const name = o.customer || '';
+  const name = str_(o.customer);
   const brand = s['Business name'] || 'KitBaaz';
   const sign = `\n\n— ${brand}`;
   const hi = `আসসালামু আলাইকুম ${name},\n`;
@@ -1375,6 +1576,26 @@ function daysBetween_(from, to) {
   return Math.max(0, Math.round((noon(to) - noon(from)) / DAY_MS));
 }
 
+// What a row is waiting for, used by the daily summary and the admin page.
+// days = how long it has had its current status.
+function waitingFor_(get, now) {
+  const status = String(get('status'));
+  const since = statusSince_(get);
+  const days = since ? daysBetween_(since, now) : 0;
+  const claimed = get('claimedAt');
+  const recentClaim = isDate_(claimed) && now.getTime() - claimed.getTime() < 3 * DAY_MS;
+  const tasks = [];
+  if (status === 'Pre-order' && str_(get('trxId'))) tasks.push('check');
+  else if (status !== 'Pre-order' && recentClaim && String(get('notes') || '').indexOf('যাচাই করুন') >= 0) tasks.push('check');
+  else if (status === 'Pre-order' && days >= 2) tasks.push('unpaid');
+  if (status === 'Advance received') tasks.push('order');
+  if (status === 'Ordered from supplier' && !str_(get('shipTracking')) && days >= 3) tasks.push('shipping');
+  if (status === 'Customs') tasks.push('customs');
+  if (status === 'Out for delivery' && days >= 4) tasks.push('slow');
+  if (status === 'Delivered' && days >= 3) tasks.push('review');
+  return { days: days, tasks: tasks };
+}
+
 // { subject, body, telegram, count }. count = things waiting for Shakil.
 function dailySummary_(now) {
   const sheet = ordersSheet_();
@@ -1399,41 +1620,38 @@ function dailySummary_(now) {
     const id = str_(get('id'));
     if (!id) return;
     const status = String(get('status'));
-    const since = statusSince_(get);
-    const days = since ? daysBetween_(since, now) : 0;
+    const { days, tasks } = waitingFor_(get, now);
+    const has = (task) => tasks.indexOf(task) >= 0;
     const age = days ? ` (${bn_(days)} দিন)` : ' (আজ)';
     const who = `${id} ${str_(get('customer'))}`;
     const kit = `${str_(get('kit'))} × ${bn_(Number(get('quantity')) || 1)}টি`;
-    const notes = String(get('notes') || '');
-    const claimed = get('claimedAt');
-    const recentClaim = isDate_(claimed) && now.getTime() - claimed.getTime() < 3 * DAY_MS;
 
     if (isDate_(get('date')) && dayText_(get('date')) === yesterday) newOrders++;
     if (String(get('history') || '').split('\n').indexOf(`${yesterday} Advance received`) >= 0) {
       advanceIn += Number(get('advancePaid')) || 0;
     }
 
-    if (status === 'Pre-order' && str_(get('trxId'))) {
+    if (has('check') && status === 'Pre-order') {
       checks.push(`• ${who}: ${get('payment')}, TrxID ${get('trxId')}, অগ্রিম ${tk_(get('advanceDue'))}${age}`);
-    } else if (status !== 'Pre-order' && recentClaim && notes.indexOf('যাচাই করুন') >= 0) {
+    } else if (has('check')) {
       checks.push(`• ${who}: অনলাইন পেমেন্ট, Notes দেখুন (${status})`);
-    } else if (status === 'Pre-order' && days >= 2) {
+    } else if (has('unpaid')) {
       unpaid.push(`• ${who}, ${phoneText_(get('phone'))}: অগ্রিম ${tk_(get('advanceDue'))} আসেনি${age}`);
     }
 
-    if (status === 'Advance received') {
+    if (has('order')) {
       toOrder.push(`• ${who}: ${kit}${age}`);
       const name = str_(get('kit'));
       kitTotals[name] = (kitTotals[name] || 0) + (Number(get('quantity')) || 1);
     }
-    if (status === 'Ordered from supplier' && !str_(get('shipTracking')) && days >= 3) {
+    if (has('shipping')) {
       noShipping.push(`• ${who}${str_(get('supplierOrder')) ? `, ACEBOTT ${get('supplierOrder')}` : ''}${age}`);
     }
-    if (status === 'Customs') customs.push(`• ${who}: ${kit}${age}`);
-    if (status === 'Out for delivery' && days >= 4) {
+    if (has('customs')) customs.push(`• ${who}: ${kit}${age}`);
+    if (has('slow')) {
       slowDelivery.push(`• ${who}: ${str_(get('courier')) || 'কুরিয়ার'} ${str_(get('courierId'))}${age}`);
     }
-    if (status === 'Delivered' && days >= 3) reviews.push(`• ${who}${age}`);
+    if (has('review')) reviews.push(`• ${who}${age}`);
   });
 
   const totals = Object.keys(kitTotals).map((k) => `  ${k}: ${bn_(kitTotals[k])}টি`);
@@ -1594,6 +1812,9 @@ function deliverAutoReport_(report) {
 // (onEdit does not run for changes made by the script).
 function setStatusByScript_(sheet, cols, rowNum, status, settings) {
   sheet.getRange(rowNum, cols.status).setValue(status);
+  if (status === 'Advance received' && sheet.getRange(rowNum, cols.advancePaid).getValue() === '') {
+    sheet.getRange(rowNum, cols.advancePaid).setValue(sheet.getRange(rowNum, cols.advanceDue).getValue());
+  }
   if (status === 'Delivered' && sheet.getRange(rowNum, cols.deliveryDate).getValue() === '') {
     sheet.getRange(rowNum, cols.deliveryDate).setValue(new Date());
   }
@@ -1991,11 +2212,21 @@ function bookCourier() {
     ui.ButtonSet.YES_NO,
   );
   if (answer !== ui.Button.YES) return;
-  alert_(bookRows_(plan.ready).join('\n'));
+  const lock = LockService.getScriptLock(); // the admin page can book too
+  if (!lock.tryLock(20000)) return alert_('The sheet is busy. Try again in a minute.');
+  let results;
+  try {
+    results = bookRows_(plan.ready);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  alert_(results.join('\n'));
 }
 
 // Which selected rows can be booked, and why the others cannot.
-function planBooking_(rowNums) {
+// chosenCourier (admin page) is used instead of the row's Courier.
+function planBooking_(rowNums, chosenCourier) {
   const sheet = ordersSheet_();
   const cols = cols_(sheet);
   const s = readSettings_();
@@ -2011,7 +2242,7 @@ function planBooking_(rowNums) {
       return skipped.push(`${id}: status is ${status || 'empty'}`);
     }
     if (str_(get('courierId'))) return skipped.push(`${id}: already booked (${get('courier')} ${get('courierId')})`);
-    const courier = str_(get('courier')) || str_(s['Default courier']);
+    const courier = chosenCourier || str_(get('courier')) || str_(s['Default courier']);
     if (COURIERS.indexOf(courier) < 0) return skipped.push(`${id}: Courier must be Steadfast, Pathao or RedX`);
     const phone = phone_(get('phone'));
     if (!phone) return skipped.push(`${id}: Phone "${str_(get('phone'))}" is not a Bangladesh mobile number (01XXXXXXXXX)`);
@@ -2040,21 +2271,30 @@ function bookRows_(bookings) {
   const cols = cols_(sheet);
   const settings = readSettings_();
   return bookings.map((b) => {
-    let result;
-    try {
-      result = COURIER_API_[b.courier](b);
-    } catch (err) {
-      console.error('Courier booking failed', b.id, err);
-      result = { error: String(err && err.message ? err.message : err) };
-    }
-    if (!result.id) return `✗ ${b.id}: ${b.courier} refused: ${result.error}`;
-    sheet.getRange(b.rowNum, cols.courier).setValue(b.courier);
-    format_(sheet.getRange(b.rowNum, cols.courierId), '@').setValue(result.id);
-    sheet.getRange(b.rowNum, cols.status).setValue('Out for delivery');
-    statusChanged_(sheet, cols, b.rowNum, 'Out for delivery');
-    refreshMessage_(sheet, cols, b.rowNum, settings);
-    return `✓ ${b.id}: ${b.courier} ${result.id}. Status set to Out for delivery; send the new draft.`;
+    const result = bookParcel_(sheet, cols, settings, b);
+    return result.id
+      ? `✓ ${b.id}: ${b.courier} ${result.id}. Status set to Out for delivery; send the new draft.`
+      : `✗ ${b.id}: ${b.courier} refused: ${result.error}`;
   });
+}
+
+// Books one parcel. Returns { id } or { error }. Call it with the script lock
+// held: the check for an earlier booking is what stops a second parcel.
+function bookParcel_(sheet, cols, settings, b) {
+  if (str_(sheet.getRange(b.rowNum, cols.id).getValue()) !== b.id) return { error: 'the row moved, try again' };
+  if (str_(sheet.getRange(b.rowNum, cols.courierId).getValue())) return { error: 'already booked' };
+  let result;
+  try {
+    result = COURIER_API_[b.courier](b);
+  } catch (err) {
+    console.error('Courier booking failed', b.id, err);
+    result = { error: String(err && err.message ? err.message : err) };
+  }
+  if (!result.id) return { error: result.error };
+  sheet.getRange(b.rowNum, cols.courier).setValue(b.courier);
+  format_(sheet.getRange(b.rowNum, cols.courierId), '@').setValue(result.id);
+  setStatusByScript_(sheet, cols, b.rowNum, 'Out for delivery', settings);
+  return { id: result.id };
 }
 
 const COURIER_API_ = {
@@ -2316,6 +2556,14 @@ function colLetter_(n) {
 
 function str_(v) {
   return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+}
+
+// Text typed by someone else, safe to put in a cell: Sheets would run "=..." (and
+// "+...", "-...", "@...") as a formula. A space in front keeps it as text; str_ drops
+// the space again when the cell is read.
+function safeText_(v) {
+  const s = str_(v);
+  return /^[=+\-@']/.test(s) ? ` ${s}` : s;
 }
 
 // A Bangladesh mobile number as 01XXXXXXXXX, or '' if it is not one. Same rules as the

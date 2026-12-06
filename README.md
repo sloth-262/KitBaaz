@@ -12,6 +12,7 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | `npm run dev` | Start the local site at http://localhost:4321 |
 | `npm run build` | Build the site into `dist/` |
 | `npm run check` | Type-check the project |
+| `npm run fake-sheet` | Pretend Sheet with sample orders, to try the admin page locally |
 | `npm run test:apps-script` | Test the order sheet script |
 | `npm run deploy` | Build and publish to Cloudflare (needs `npx wrangler login` first) |
 
@@ -32,6 +33,7 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | Order rules (phone check, totals) | `src/lib/order.ts` |
 | Bangla QR (reads Shakil's QR, adds amount and order number) | `src/lib/bangla-qr.ts` |
 | Order tracking page | `src/pages/track.astro`, `src/lib/track.ts`, `src/lib/couriers.ts` |
+| Admin page: login, orders | `src/pages/admin/`, `src/lib/admin-auth.ts`, `src/lib/admin-orders.ts` |
 | Order sheet script + setup guide | `apps-script/` |
 | Shared layout, fonts | `src/layouts/Base.astro` |
 | Colours and base styles | `src/styles/global.css` |
@@ -41,6 +43,35 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 Copy `.dev.vars.example` to `.dev.vars` for local development. On Cloudflare, set each value with `npx wrangler secret put NAME`.
 
 Without `ORDER_WEBHOOK_URL`, local test orders get a `KB-DEV-XXXX` ID and are not saved anywhere.
+
+### Admin page (/admin)
+
+Shakil manages orders at `/admin`: what is waiting today, search, the next step for each order, the
+WhatsApp message, courier booking and all details. Orders stay in the Google Sheet; the admin page
+reads and changes them there, so both can be used.
+
+Signing in takes two steps: Google, with an email listed in `ADMIN_EMAILS` (`src/lib/admin-auth.ts`),
+then the admin password. The live site keeps `/admin` closed until all three secrets are set:
+
+| Secret | Value |
+|---|---|
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from Google Cloud, see below |
+| `ADMIN_PASSWORD` | the admin password. Changing it signs everyone out |
+
+To set it up, signed in to the KitBaaz Google account:
+
+1. Update the Sheet's script first: paste the new `apps-script/Code.gs`, save, then
+   **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**. The web app address stays the same.
+2. At https://console.cloud.google.com create a project called KitBaaz. Open **Google Auth Platform**, set it up
+   (app name KitBaaz, audience **External**) and add the KitBaaz email under **Audience > Test users**.
+3. **Clients > Create client > Web application**. Under **Authorized redirect URIs** add
+   `https://kitbaaz.kitbaaz.workers.dev/admin/auth/callback`. Add the same address on the new domain when it is ready.
+4. Set the three secrets with `npx wrangler secret put NAME`, then `npm run deploy`.
+
+After 5 wrong passwords, sign-in is closed for 15 minutes. Signing in lasts 7 days.
+
+Locally, `ADMIN_PASSWORD` alone is enough. **If `.dev.vars` has the live Sheet's address, the local admin page
+changes real orders.** To practise, run `npm run fake-sheet` and use the address and secret shown in `.dev.vars.example`.
 
 ### Online payment (SSLCommerz)
 

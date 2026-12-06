@@ -1,0 +1,71 @@
+---
+// Layout of the admin pages (/admin). Built for a phone first.
+import '@fontsource/hind-siliguri/bengali-400.css';
+import '@fontsource/hind-siliguri/bengali-600.css';
+import '@fontsource/hind-siliguri/bengali-700.css';
+import '@fontsource/hind-siliguri/latin-400.css';
+import '@fontsource/hind-siliguri/latin-600.css';
+import '@fontsource/hind-siliguri/latin-700.css';
+import '../styles/global.css';
+import '../styles/admin.css';
+import Logo from '../components/Logo.astro';
+
+interface Props {
+  title: string;
+  section?: 'home' | 'orders';
+}
+const { title, section } = Astro.props;
+const admin = Astro.locals.admin;
+---
+
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0b7a75" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title} | KitBaaz অ্যাডমিন</title>
+  </head>
+  <body class="admin">
+    <header class="bar">
+      <div class="container bar__inner">
+        <a href="/admin/" class="bar__brand" aria-label="অ্যাডমিন হোম"><Logo /></a>
+        {
+          admin && (
+            <form method="post" action="/admin/auth/logout">
+              <button class="link" title={admin.email}>লগ আউট</button>
+            </form>
+          )
+        }
+      </div>
+      {
+        admin && (
+          <nav class="container tabs" aria-label="অ্যাডমিন মেনু">
+            <a href="/admin/" aria-current={section === 'home' ? 'page' : undefined}>আজকের কাজ</a>
+            <a href="/admin/orders/" aria-current={section === 'orders' ? 'page' : undefined}>অর্ডার</a>
+          </nav>
+        )
+      }
+    </header>
+    <main class="container page">
+      <slot />
+    </main>
+    <script>
+      // One tap, one request: the Sheet takes a few seconds to answer.
+      document.addEventListener('submit', (e) => {
+        const form = e.target as HTMLFormElement;
+        if (form.method !== 'post') return;
+        if (form.dataset.sent) return e.preventDefault();
+        form.dataset.sent = '1';
+        const button = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+        if (button?.classList.contains('btn')) button.textContent = 'অপেক্ষা করুন…';
+      });
+      // Coming back with the browser's Back button: allow sending again.
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted) location.reload();
+      });
+    </script>
+  </body>
+</html>

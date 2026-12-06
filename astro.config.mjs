@@ -21,6 +21,10 @@ export default defineConfig({
       SSLCOMMERZ_STORE_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
       // "true" while using a sandbox store from developer.sslcommerz.com.
       SSLCOMMERZ_SANDBOX: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // Admin page (/admin): Google sign-in, then this password. Without all three it stays closed.
+      GOOGLE_CLIENT_ID: envField.string({ context: 'server', access: 'secret', optional: true }),
+      GOOGLE_CLIENT_SECRET: envField.string({ context: 'server', access: 'secret', optional: true }),
+      ADMIN_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
     },
   },
   // SSLCommerz sends the customer back with a form POST from its own site,

@@ -13,6 +13,7 @@
     "generate-types": "wrangler types",
     "deploy": "astro build && wrangler deploy",
     "check": "astro check",
+    "fake-sheet": "node apps-script/tests/fake-server.mjs",
     "test:apps-script": "node --test apps-script/tests/code.test.mjs"
   },
   "dependencies": {

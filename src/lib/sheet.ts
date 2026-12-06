@@ -18,7 +18,7 @@ export const sheetConfigured = () => Boolean(ORDER_WEBHOOK_URL);
 
 // Sends { secret, ...body } to the web app and returns its JSON reply.
 // Throws if the web app is not set up, unreachable, or answers with an error.
-export async function postToSheet(body: Record<string, unknown>): Promise<SheetReply> {
+export async function postToSheet(body: Record<string, unknown>, timeoutMs = 20_000): Promise<SheetReply> {
   if (!ORDER_WEBHOOK_URL) throw new NotConfiguredError('ORDER_WEBHOOK_URL is not set');
 
   const res = await fetch(ORDER_WEBHOOK_URL, {
@@ -27,7 +27,7 @@ export async function postToSheet(body: Record<string, unknown>): Promise<SheetR
     headers: { 'content-type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ secret: ORDER_WEBHOOK_SECRET ?? '', ...body }),
     redirect: 'follow', // Apps Script answers through a redirect
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   const text = await res.text();
