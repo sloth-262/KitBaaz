@@ -1,6 +1,6 @@
 ---
 import Admin from '../../layouts/Admin.astro';
-import { adminConfigured, currentAdmin, readCookie, safeNext, skipGoogle } from '../../lib/admin-auth';
+import { ADMIN_EMAILS, adminConfigured, currentAdmin, readCookie, safeNext, skipGoogle } from '../../lib/admin-auth';
 
 export const prerender = false;
 
@@ -40,6 +40,8 @@ const askPassword = ready && (skipGoogle() || Boolean(step));
         <form method="post" action="/admin/auth/password">
           {step && <p class="muted">ধাপ ২: {step.email}-এর জন্য অ্যাডমিন পাসওয়ার্ড দিন।</p>}
           <input type="hidden" name="next" value={next} />
+          {/* For password managers, so the password is saved under the right name. */}
+          <input type="text" autocomplete="username" value={step?.email ?? ADMIN_EMAILS[0]} readonly hidden />
           <div class="field">
             <label for="password">পাসওয়ার্ড</label>
             <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />

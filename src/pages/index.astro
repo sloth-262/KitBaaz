@@ -2,21 +2,22 @@
 import Base from '../layouts/Base.astro';
 import Placeholder from '../components/Placeholder.astro';
 import KitImage from '../components/KitImage.astro';
-import { site, whatsappLink, messengerLink } from '../data/site';
+import { whatsappLink, messengerLink } from '../data/site';
 import { activeProducts, findOrderable, productsInSeries, SERIES } from '../data/products';
-import { getPrices } from '../lib/site-data';
-
-// Rendered on each visit, so prices follow the Sheet's Prices tab.
-export const prerender = false;
-const prices = await getPrices();
+import { getPrices, getShop } from '../lib/site-data';
 import { toBnDigits, formatTk } from '../lib/bn';
 
-const advance = toBnDigits(site.advancePercent);
-const days = `${toBnDigits(site.deliveryDays.min)}–${toBnDigits(site.deliveryDays.max)}`;
+// Rendered on each visit, so prices and settings follow the Sheet.
+export const prerender = false;
+const prices = await getPrices();
+const shop = await getShop();
+
+const advance = toBnDigits(shop.advancePercent);
+const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
 const kits = activeProducts();
 const groups = SERIES.map((s) => ({ ...s, kits: productsInSeries(s.id) })).filter((g) => g.kits.length > 0);
-const wa = whatsappLink('আসসালামু আলাইকুম, KitBaaz-এর কিট সম্পর্কে জানতে চাই।');
-const messenger = messengerLink();
+const wa = whatsappLink(shop, 'আসসালামু আলাইকুম, KitBaaz-এর কিট সম্পর্কে জানতে চাই।');
+const messenger = messengerLink(shop);
 
 const steps = [
   { title: 'কিট বেছে নিন', text: 'পছন্দের কিট বেছে নিয়ে প্রি-অর্ডার ফর্মটি পূরণ করুন।' },
@@ -38,7 +39,7 @@ const trust = [
   <section class="hero">
     <div class="container hero__inner">
       <div>
-        <p class="hero__eyebrow">এখন প্রি-অর্ডার চলছে</p>
+        <p class="hero__eyebrow">{shop.preorderOpen ? 'এখন প্রি-অর্ডার চলছে' : 'প্রি-অর্ডার এখন বন্ধ'}</p>
         <h1>খেলতে খেলতে শিখুক রোবোটিক্স আর কোডিং</h1>
         <p class="hero__lead">
           KitBaaz নিয়ে এসেছে শিশুদের জন্য ACEBOTT STEM ও রোবোটিক্স কিট। নিজের হাতে বানিয়ে শেখা,
@@ -142,7 +143,7 @@ const trust = [
       <ul class="contact">
         <li>
           <strong>ফোন</strong>
-          {site.phone ? <a href={`tel:${site.phone}`}>{toBnDigits(site.phone)}</a> : <span>শীঘ্রই</span>}
+          {shop.phone ? <a href={`tel:${shop.phone}`}>{toBnDigits(shop.phone)}</a> : <span>শীঘ্রই</span>}
         </li>
         <li>
           <strong>WhatsApp</strong>
@@ -154,7 +155,7 @@ const trust = [
         </li>
         <li>
           <strong>ইমেইল</strong>
-          {site.email ? <a href={`mailto:${site.email}`}>{site.email}</a> : <span>শীঘ্রই</span>}
+          {shop.email ? <a href={`mailto:${shop.email}`}>{shop.email}</a> : <span>শীঘ্রই</span>}
         </li>
       </ul>
     </div>

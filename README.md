@@ -20,9 +20,9 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 
 | What | File |
 |---|---|
-| Contact details, advance %, delivery days | `src/data/site.ts` |
+| Contact details, advance %, delivery days, pre-orders on/off | Admin page > সেটিংস (Google Sheet, Settings tab). `src/data/site.ts` has the first-time values |
 | Kits, box contents | `src/data/products.ts` |
-| Prices, payment details | Google Sheet (Prices and Settings tabs), read by `src/lib/site-data.ts` |
+| Prices, payment details | Admin page > দাম and সেটিংস (Google Sheet, Prices and Settings tabs), read by `src/lib/site-data.ts` |
 | Landing page | `src/pages/index.astro` |
 | Kit pages | `src/pages/kits/[slug].astro` |
 | Pre-order form | `src/pages/order.astro` |
@@ -33,7 +33,7 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | Order rules (phone check, totals) | `src/lib/order.ts` |
 | Bangla QR (reads Shakil's QR, adds amount and order number) | `src/lib/bangla-qr.ts` |
 | Order tracking page | `src/pages/track.astro`, `src/lib/track.ts`, `src/lib/couriers.ts` |
-| Admin page: login, orders | `src/pages/admin/`, `src/lib/admin-auth.ts`, `src/lib/admin-orders.ts` |
+| Admin page: login, orders, prices, settings | `src/pages/admin/`, `src/lib/admin-auth.ts`, `src/lib/admin-orders.ts`, `src/lib/admin-shop.ts` |
 | Order sheet script + setup guide | `apps-script/` |
 | Shared layout, fonts | `src/layouts/Base.astro` |
 | Colours and base styles | `src/styles/global.css` |
@@ -49,6 +49,12 @@ Without `ORDER_WEBHOOK_URL`, local test orders get a `KB-DEV-XXXX` ID and are no
 Shakil manages orders at `/admin`: what is waiting today, search, the next step for each order, the
 WhatsApp message, courier booking and all details. Orders stay in the Google Sheet; the admin page
 reads and changes them there, so both can be used.
+
+**দাম** changes kit prices and **সেটিংস** the pre-order switch, advance %, delivery days, contact details,
+payment numbers, alert email and courier. These are kept in the Sheet too, and show on the website within a few
+minutes. Changing payment numbers or the alert email asks for the admin password again, and the old values and the
+new ones are emailed to the old and new alert email and to the Sheet's owner. (Changes typed directly in the Sheet
+are not emailed.)
 
 Signing in takes two steps: Google, with an email listed in `ADMIN_EMAILS` (`src/lib/admin-auth.ts`),
 then the admin password. The live site keeps `/admin` closed until all three secrets are set:

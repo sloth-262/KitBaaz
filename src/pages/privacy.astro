@@ -1,8 +1,12 @@
 ---
 import PolicyPage from '../components/PolicyPage.astro';
 import { site, whatsappLink } from '../data/site';
+import { getShop } from '../lib/site-data';
 
-const wa = whatsappLink();
+// Rendered on each visit, so it follows the settings in the Sheet.
+export const prerender = false;
+const shop = await getShop();
+const wa = whatsappLink(shop);
 ---
 
 <PolicyPage title="গোপনীয়তা নীতি" description={`${site.name} আপনার কোন তথ্য নেয়, কেন নেয় আর কীভাবে রাখে।`}>
@@ -63,8 +67,8 @@ const wa = whatsappLink();
   <h2>১০. যোগাযোগ</h2>
   <p>
     গোপনীয়তা নিয়ে কোনো প্রশ্ন বা অনুরোধ থাকলে{' '}
-    {wa && <><a href={wa}>WhatsApp-এ</a>{site.email && ' বা '}</>}
-    {site.email && <a href={`mailto:${site.email}`}>{site.email}</a>}
-    {site.email ? '-এ' : ''} জানান।
+    {wa && <><a href={wa}>WhatsApp-এ</a>{shop.email && ' বা '}</>}
+    {shop.email && <a href={`mailto:${shop.email}`}>{shop.email}</a>}
+    {shop.email ? '-এ' : ''} জানান।
   </p>
 </PolicyPage>

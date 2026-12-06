@@ -3,7 +3,7 @@
  *
  * - doPost: receives orders from the website (/api/order) and adds a row.
  * - onEdit: when Status or Advance paid changes, refreshes the customer message draft.
- * - Admin page (/admin on the website): reads and changes orders through doPost too.
+ * - Admin page (/admin on the website): reads and changes orders, prices and settings through doPost too.
  * - KitBaaz menu: set up the sheet, send a test order, show the website secret.
  * - Daily summary email (time trigger): what is waiting for Shakil each day.
  * - Automatic updates (time trigger): shipping numbers from ACEBOTT's emails,
@@ -106,8 +106,8 @@ const QR_SETTING = 'Bangla QR text';
 const SETTINGS = [
   ['Business name', 'KitBaaz', 'Shown at the end of customer messages'],
   ['Alert email', '', 'Where new-order emails go. Separate several with commas.'],
-  ['Advance percent', 50, 'Shown in messages. The website calculates the amount.'],
-  ['Delivery days min', 10, ''],
+  ['Advance percent', 50, 'Used by the website and in messages. From 10 to 90.'],
+  ['Delivery days min', 10, 'Used by the website and in messages'],
   ['Delivery days max', 14, ''],
   // Payment details: the only place they are kept. The website's thank-you
   // page and the customer message drafts both read them from here.
@@ -138,6 +138,17 @@ const SETTINGS = [
   ],
 ];
 
+// Settings the website used to keep in its code. It sends its own values with
+// siteData, and any row that is missing is added with that value, so nothing
+// on the site changes until someone edits the row. [name, help]
+const SITE_SETTINGS = [
+  ['WhatsApp number', 'Shown on the website, e.g. 01XXXXXXXXX. Empty = no WhatsApp buttons.'],
+  ['Phone number', 'Shown on the website. Empty = "coming soon".'],
+  ['Messenger username', 'The part after m.me/'],
+  ['Contact email', 'Shown on the website'],
+  ['Pre-orders open', 'Yes or No. No = the website takes no new orders.'],
+];
+
 const SHEETS = { orders: 'Orders', summary: 'Summary', settings: 'Settings', prices: 'Prices' };
 
 // Prices tab: one row per kit. The website adds a row for every kit it sells,
@@ -166,8 +177,10 @@ function doPost(e) {
   if (body.action === 'onlinePaid') return handleOnlinePaid_(body.payment);
   if (body.action === 'paymentInfo') return json_({ ok: true, payments: paymentInfo_(readSettings_()) });
   if (body.action === 'siteData') {
-    // Everything the website reads from the Sheet, in one call: payment details and kit prices.
-    return json_({ ok: true, payments: paymentInfo_(readSettings_()), prices: readPrices_(body.kits) });
+    // Everything the website reads from the Sheet, in one call: payment details, kit prices and shop settings.
+    addSiteSettings_(body.settings);
+    const s = readSettings_();
+    return json_({ ok: true, payments: paymentInfo_(s), prices: readPrices_(body.kits), settings: siteSettings_(s) });
   }
 
   if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS_, body.action)) return handleAdmin_(body);
@@ -655,6 +668,10 @@ const ADMIN_ACTIONS_ = {
   adminOrder: { run: (body) => adminOrder_(body.orderId) },
   adminUpdate: { run: (body) => adminUpdate_(body), writes: true },
   adminBook: { run: (body) => adminBook_(body), writes: true },
+  adminPrices: { run: (body) => adminPrices_(body.kits) },
+  adminSavePrices: { run: (body) => adminSavePrices_(body.changes), writes: true },
+  adminSettings: { run: () => adminSettings_() },
+  adminSaveSettings: { run: (body) => adminSaveSettings_(body), writes: true },
 };
 
 function handleAdmin_(body) {
@@ -752,7 +769,10 @@ function adminValues_(get) {
 // it was showing, so an old page (or a second tap) cannot overwrite newer
 // changes from the Sheet, a payment or the automatic updates.
 function adminRev_(get) {
-  const text = JSON.stringify([adminValues_(get), str_(get('trxId')), str_(get('paidFrom'))]);
+  return hash_(JSON.stringify([adminValues_(get), str_(get('trxId')), str_(get('paidFrom'))]));
+}
+
+function hash_(text) {
   let h1 = 0x811c9dc5;
   let h2 = 5381;
   for (let i = 0; i < text.length; i++) {
@@ -841,6 +861,179 @@ function adminBook_(body) {
   const result = bookParcel_(found.sheet, found.cols, readSettings_(), plan.ready[0]);
   if (!result.id) return { ok: false, error: 'courier_refused', detail: str_(result.error) };
   return { ok: true, courierId: String(result.id) };
+}
+
+/* ---- Admin page: prices ---- */
+
+// { CODE: what is typed in the Prices tab }, as text. Adds rows for new kits.
+function adminPrices_(kits) {
+  readPrices_(kits);
+  const prices = {};
+  priceRows_().forEach((r) => (prices[r.code] = r.text));
+  return { ok: true, prices: prices };
+}
+
+function priceRows_() {
+  const sheet = pricesSheet_();
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  return sheet
+    .getRange(2, 1, last - 1, 3)
+    .getValues()
+    .map(([code, , price], i) => {
+      const n = parsePrice_(price);
+      return { rowNum: i + 2, code: str_(code).toUpperCase(), text: n ? String(n) : str_(price) };
+    })
+    .filter((r) => r.code);
+}
+
+// changes: [{ code, from, to }]. from = the price the page was showing, to = a
+// whole number, or '' for "price coming soon". All are saved, or none.
+function adminSavePrices_(changes) {
+  if (!Array.isArray(changes)) return { ok: false, error: 'invalid', fields: [] };
+  const rows = {};
+  priceRows_().forEach((r) => (rows[r.code] = r)); // a code listed twice: the last one counts, as on the website
+  const bad = changes.filter((c) => c.to !== '' && !/^[1-9]\d{0,6}$/.test(String(c.to))).map((c) => c.code);
+  if (bad.length) return { ok: false, error: 'invalid', fields: bad };
+  const moved = changes.filter((c) => !rows[c.code] || rows[c.code].text !== str_(c.from)).map((c) => c.code);
+  if (moved.length) return { ok: false, error: 'changed', fields: moved };
+  const sheet = pricesSheet_();
+  changes.forEach((c) => {
+    const cell = sheet.getRange(rows[c.code].rowNum, 3);
+    if (c.to === '') cell.clearContent();
+    else cell.setValue(Number(c.to));
+  });
+  return { ok: true, changed: changes.length };
+}
+
+/* ---- Admin page: settings ---- */
+
+const optional_ = (check) => (v) => (str_(v) === '' ? '' : check(str_(v)));
+const pattern_ = (re) => (v) => (re.test(v) ? v : undefined);
+const between_ = (min, max) => (v) => (/^\d{1,3}$/.test(str_(v)) && Number(v) >= min && Number(v) <= max ? str_(v) : undefined);
+const EMAIL_ = /^[^\s@,;<>"'=]+@[^\s@,;<>"']+\.[A-Za-z]{2,}$/;
+
+// key: [name in the Settings tab, check]. A check returns the value to save, or
+// undefined if it is not allowed.
+const ADMIN_SETTINGS_ = {
+  preorderOpen: ['Pre-orders open', pattern_(/^(Yes|No)$/)],
+  advancePercent: ['Advance percent', between_(10, 90)],
+  daysMin: ['Delivery days min', between_(1, 120)],
+  daysMax: ['Delivery days max', between_(1, 120)],
+  whatsapp: ['WhatsApp number', optional_((v) => phone_(v) || undefined)],
+  phone: ['Phone number', optional_((v) => phone_(v) || pattern_(/^0\d{7,11}$/)(v))],
+  messenger: ['Messenger username', optional_(pattern_(/^[A-Za-z0-9.]{3,50}$/))],
+  facebook: ['Facebook page', optional_(pattern_(/^https:\/\/([a-z]+\.)?(facebook|fb)\.com\/[^\s"'<>]{1,150}$/i))],
+  email: ['Contact email', optional_(pattern_(EMAIL_))],
+  bkash: ['bKash number', optional_((v) => phone_(v) || undefined)],
+  nagad: ['Nagad number', optional_((v) => phone_(v) || undefined)],
+  rocket: ['Rocket number', optional_(pattern_(/^01[3-9]\d{8,9}$/))],
+  bankName: ['Bank name', adminText_(100)],
+  accountName: ['Bank account name', adminText_(100)],
+  accountNumber: ['Bank account number', optional_(pattern_(/^\d[\d -]{4,28}\d$/))],
+  branch: ['Bank branch', adminText_(100)],
+  routing: ['Bank routing number', optional_(pattern_(/^\d{9}$/))],
+  cardNumber: ['Bank card number', optional_(pattern_(/^\d[\d ]{10,21}\d$/))],
+  qr: [
+    QR_SETTING,
+    optional_((v) => {
+      const qr = parseQr_(v);
+      const taka = qr && (!qr.fields['53'] || qr.fields['53'] === '050');
+      return qr && qr.crcOk && qr.fields['58'] === 'BD' && taka ? v : undefined;
+    }),
+  ],
+  alertEmail: [
+    'Alert email',
+    (v) => {
+      const list = str_(v).split(',').map((e) => e.trim()).filter(Boolean);
+      return list.length >= 1 && list.length <= 5 && list.every((e) => EMAIL_.test(e)) ? list.join(', ') : undefined;
+    },
+  ],
+  defaultCourier: ['Default courier', (v) => (COURIERS.indexOf(v) >= 0 ? v : undefined)],
+  parcelWeight: ['Parcel weight (kg)', (v) => (/^\d{1,2}(\.\d{1,2})?$/.test(str_(v)) && Number(v) > 0 ? str_(v) : undefined)],
+};
+// Where customers' money goes, and who is told about it: every change is emailed.
+const WATCHED_SETTINGS_ = [
+  'bkash', 'nagad', 'rocket', 'bankName', 'accountName', 'accountNumber', 'branch', 'routing', 'cardNumber', 'qr', 'alertEmail',
+];
+
+function adminSettingValues_() {
+  const s = readSettings_();
+  const out = {};
+  Object.keys(ADMIN_SETTINGS_).forEach((key) => {
+    const v = str_(s[ADMIN_SETTINGS_[key][0]]);
+    if (key === 'preorderOpen') out[key] = isOpen_(v) ? 'Yes' : 'No';
+    else if (key === 'qr') out[key] = v.replace(/[\r\n\t]/g, '');
+    else if (['whatsapp', 'phone', 'bkash', 'nagad'].indexOf(key) >= 0) out[key] = phone_(v) || v;
+    else out[key] = v;
+  });
+  return out;
+}
+
+function adminSettings_() {
+  const values = adminSettingValues_();
+  return { ok: true, values: values, rev: hash_(JSON.stringify(values)) };
+}
+
+// body: { rev, changes: { key: typed value }, by: who is signed in }
+function adminSaveSettings_(body) {
+  const now = adminSettingValues_();
+  if (body.rev !== hash_(JSON.stringify(now))) return { ok: false, error: 'changed' };
+  const typed = body.changes || {};
+  const write = {};
+  const bad = [];
+  Object.keys(ADMIN_SETTINGS_).forEach((key) => {
+    if (!Object.prototype.hasOwnProperty.call(typed, key) || str_(typed[key]) === now[key]) return;
+    const value = ADMIN_SETTINGS_[key][1](typed[key]);
+    if (value === undefined) bad.push(key);
+    else if (str_(value) !== now[key]) write[key] = value;
+  });
+  const after = (key) => Number(key in write ? write[key] : now[key]);
+  if (!bad.length && ('daysMin' in write || 'daysMax' in write) && after('daysMin') > after('daysMax')) bad.push('daysMax');
+  if (bad.length) return { ok: false, error: 'invalid', fields: bad };
+
+  Object.keys(write).forEach((key) => writeSetting_(ADMIN_SETTINGS_[key][0], write[key]));
+  const watched = Object.keys(write).filter((key) => WATCHED_SETTINGS_.indexOf(key) >= 0);
+  if (watched.length) {
+    try {
+      notifySettings_(watched, now, write, str_(body.by));
+    } catch (err) {
+      console.error('Settings alert failed', err); // the change itself is saved, so still answer ok
+    }
+  }
+  return { ok: true, changed: Object.keys(write) };
+}
+
+// Text, so numbers keep their leading 0. Adds the row if it is missing.
+function writeSetting_(name, value, help) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.settings);
+  if (!sheet) throw new Error('Settings tab not found. Run KitBaaz > Set up sheet first.');
+  const names = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues().map(([k]) => str_(k));
+  const found = names.lastIndexOf(name); // listed twice: the last one counts, as in readSettings_
+  const rowNum = found > 0 ? found + 1 : sheet.getLastRow() + 1;
+  if (found <= 0) sheet.getRange(rowNum, 1, 1, 3).setValues([[name, '', help || '']]);
+  format_(sheet.getRange(rowNum, 2), '@').setValue(value);
+}
+
+// Goes to the old and the new Alert email and to the owner of the Sheet, so
+// nobody can change where the money goes and hide the email about it.
+function notifySettings_(keys, before, after, by) {
+  const lines = keys.map((key) => `• ${ADMIN_SETTINGS_[key][0]}: ${before[key] || '(খালি)'} → ${str_(after[key]) || '(খালি)'}`);
+  const brand = readSettings_()['Business name'] || 'KitBaaz';
+  const subject = `⚠️ ${brand}: পেমেন্ট বা অ্যালার্টের তথ্য বদলানো হয়েছে`;
+  const body =
+    `অ্যাডমিন পাতা থেকে এই তথ্যগুলো বদলানো হয়েছে${by ? ` (${by})` : ''}:\n\n${lines.join('\n')}\n\n` +
+    'আপনি নিজে বদলে থাকলে কিছু করতে হবে না। না বদলে থাকলে এখনই অ্যাডমিন পাতায় ঢুকে তথ্য ঠিক করুন, আর Google ও অ্যাডমিন পাসওয়ার্ড বদলান।';
+  const to = [before.alertEmail, str_(after.alertEmail), Session.getEffectiveUser().getEmail()]
+    .join(',').split(',').map((e) => e.trim()).filter((e, i, all) => e && all.indexOf(e) === i);
+  to.forEach((address) => {
+    try {
+      MailApp.sendEmail({ to: address, subject: subject, body: body });
+    } catch (err) {
+      console.error('Settings email failed', err);
+    }
+  });
+  sendTelegram_(`${subject}\n\n${body}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -946,6 +1139,8 @@ function buildMessage_(o, s) {
   const id = o.id;
   const paid = Number(o.advancePaid) || 0;
   const balance = Math.max(0, (Number(o.price) || 0) - paid);
+  // This order's own percent: the setting may have changed since it was placed.
+  const percent = Number(o.price) > 0 ? Math.round((100 * Number(o.advanceDue)) / Number(o.price)) : s['Advance percent'] || 50;
   // Tracking ID and link, on every message once the advance is in.
   const link = trackingLink_(s, o.trackingId);
   const track = o.trackingId
@@ -961,7 +1156,7 @@ function buildMessage_(o, s) {
         `অর্ডার নম্বর: ${id}\n` +
         `কিট: ${o.kit} × ${bn_(o.quantity)}টি\n` +
         `মোট দাম: ${tk_(o.price)}\n` +
-        `অগ্রিম (${bn_(s['Advance percent'] || 50)}%): ${tk_(o.advanceDue)}\n\n` +
+        `অগ্রিম (${bn_(percent)}%): ${tk_(o.advanceDue)}\n\n` +
         paymentLine_(o, s) +
         `\nঅগ্রিম পাওয়ার পর ${days} দিনের মধ্যে কিট আপনার ঠিকানায় পৌঁছাবে।` +
         sign
@@ -1075,6 +1270,47 @@ function readPrices_(kits) {
     if (p) prices[String(code).trim().toUpperCase()] = p;
   });
   return prices;
+}
+
+// "No", "off", "closed", "না", "বন্ধ" or an unticked box close pre-orders; anything else is open.
+function isOpen_(v) {
+  return !/^(no|n|off|false|0|close|closed|না|বন্ধ)$/i.test(str_(v));
+}
+
+// Contact details and pre-order terms for the website, which checks them again.
+// Empty cell = null: the website shows nothing. No such row = undefined, which is
+// left out of the reply: the website then uses its own value.
+function siteSettings_(s) {
+  const val = (name, read) => (name in s ? (read ? read(s[name]) : str_(s[name])) || null : undefined);
+  return {
+    whatsapp: val('WhatsApp number', phone_),
+    phone: val('Phone number', (v) => phone_(v) || str_(v)),
+    messenger: val('Messenger username'),
+    facebook: val('Facebook page'),
+    email: val('Contact email'),
+    preorderOpen: 'Pre-orders open' in s ? isOpen_(s['Pre-orders open']) : undefined,
+    advancePercent: val('Advance percent'),
+    daysMin: val('Delivery days min'),
+    daysMax: val('Delivery days max'),
+  };
+}
+
+// given: { setting name: the website's own value }. Adds the rows that are missing.
+function addSiteSettings_(given) {
+  if (!given || typeof given !== 'object') return;
+  const missing = () => {
+    const s = readSettings_();
+    return SITE_SETTINGS.filter(([name]) => !(name in s) && name in given);
+  };
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.settings) || !missing().length) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return; // the next call adds them
+  try {
+    missing().forEach(([name, help]) => writeSetting_(name, safeText_(given[name]).slice(0, 200), help));
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Payment details for the website's thank-you page. Empty settings are null,

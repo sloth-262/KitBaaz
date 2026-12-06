@@ -1,16 +1,18 @@
-// What the website reads from the Google Sheet: kit prices (Prices tab) and
-// payment details (Settings tab). Server-only.
+// What the website reads from the Google Sheet: kit prices (Prices tab),
+// payment details and shop settings (Settings tab). Server-only.
 //
 // The Sheet is slow (1–3 s) and has daily limits, so the last copy is kept in
 // memory and in Cloudflare KV (SITE_CACHE). A copy older than FRESH_MS is still
 // served at once while a fresh one is fetched in the background, so a price
-// changed in the Sheet shows on the site within a few minutes.
+// changed in the Sheet shows on the site within a few minutes. Changes made on
+// the admin page are fetched at once (refreshSiteData).
 
 import { env, waitUntil } from 'cloudflare:workers';
 import { postToSheet, sheetConfigured } from './sheet';
 import { products } from '../data/products';
 import { parseBanglaQr } from './bangla-qr';
-import { PAYMENT_METHODS, type PaymentMethod } from './order';
+import { normalizePhone, PAYMENT_METHODS, type PaymentMethod } from './order';
+import { site, type Shop } from '../data/site';
 import { sslcommerzConfigured } from './sslcommerz';
 
 export type WalletInfo = { number: string | null };
@@ -28,7 +30,8 @@ export type QrInfo = { payload: string | null };
 export type PaymentInfo = { bkash: WalletInfo; nagad: WalletInfo; rocket: WalletInfo; qr?: QrInfo; bank: BankInfo };
 export type Prices = Record<string, number>; // kit code -> price in Tk
 
-export type SiteData = { payments: PaymentInfo | null; prices: Prices };
+// shop is missing in copies cached before it was added.
+export type SiteData = { payments: PaymentInfo | null; prices: Prices; shop?: Shop };
 
 const KEY = 'site-data-v1';
 // 3 minutes keeps KV writes under the free plan's 1,000 a day even with steady traffic.
@@ -56,6 +59,20 @@ export async function getSiteData(): Promise<SiteData> {
 }
 
 export const getPrices = async () => (await getSiteData()).prices;
+
+// Contact details and pre-order terms, for every page that shows them.
+export const getShop = async (): Promise<Shop> => (await getSiteData()).shop ?? site.defaults;
+
+// Call after changing the Sheet from the admin page, so the site shows it soon.
+// A read that was already under way may have missed the change, so it is
+// waited for and a new one started.
+export function refreshSiteData(): void {
+  if (!sheetConfigured()) return;
+  waitUntil((refreshing ?? Promise.resolve(null)).then(() => refresh()).then(() => undefined));
+}
+
+// Sent to the Sheet so it can add a Prices row for any kit it does not list yet.
+export const kitList = () => products.filter((p) => p.active).map((p) => ({ code: p.code, name: p.name }));
 
 // The ways to pay the advance that the site offers right now. Shakil turns
 // them on and off in the Sheet's Settings tab:
@@ -85,11 +102,21 @@ function refresh(): Promise<Entry | null> {
     try {
       const reply = await postToSheet({
         action: 'siteData',
-        // Lets the Sheet add a Prices row for any kit it does not list yet.
-        kits: products.filter((p) => p.active).map((p) => ({ code: p.code, name: p.name })),
+        kits: kitList(),
+        // Fills in the Settings rows the Sheet does not have yet (SITE_SETTINGS in Code.gs).
+        settings: {
+          'WhatsApp number': normalizePhone(site.defaults.whatsapp ?? '') ?? '',
+          'Phone number': site.defaults.phone ?? '',
+          'Messenger username': site.defaults.messengerUsername ?? '',
+          'Contact email': site.defaults.email ?? '',
+          'Pre-orders open': site.defaults.preorderOpen ? 'Yes' : 'No',
+        },
       });
       if (!reply.ok) throw new Error(`Sheet rejected siteData: ${reply.error}`);
-      const entry: Entry = { at: Date.now(), data: { payments: parsePayments(reply.payments), prices: parsePrices(reply.prices) } };
+      const entry: Entry = {
+        at: Date.now(),
+        data: { payments: parsePayments(reply.payments), prices: parsePrices(reply.prices), shop: parseShop(reply.settings) },
+      };
       memory = entry;
       await env.SITE_CACHE.put(KEY, JSON.stringify(entry)).catch((err) => console.error('KV write failed', err));
       return entry;
@@ -124,6 +151,34 @@ function parsePrices(raw: unknown): Prices {
     }
   }
   return out;
+}
+
+// Anything the Sheet has wrong falls back to the default (numbers) or is left
+// out (contacts), so a typing mistake cannot break a page or an order. A contact
+// the Sheet has no row for yet keeps the default.
+function parseShop(raw: unknown): Shop {
+  const d = site.defaults;
+  if (!raw || typeof raw !== 'object') return d; // the Sheet's script is older than the website
+  const s = raw as Record<string, unknown>;
+  const text = (v: unknown, ok: RegExp, missing: string | null) =>
+    v === undefined ? missing : typeof v === 'string' && ok.test(v) ? v : null;
+  const whole = (v: unknown, min: number, max: number) => {
+    const n = Number(v ?? NaN);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  const mobile = typeof s.whatsapp === 'string' ? normalizePhone(s.whatsapp) : null;
+  const min = whole(s.daysMin, 1, 120);
+  const max = whole(s.daysMax, 1, 120);
+  return {
+    whatsapp: s.whatsapp === undefined ? d.whatsapp : mobile ? `88${mobile}` : null,
+    phone: text(s.phone, /^0\d{7,11}$/, d.phone),
+    messengerUsername: text(s.messenger, /^[A-Za-z0-9.]{3,50}$/, d.messengerUsername),
+    facebookUrl: text(s.facebook, /^https:\/\/([a-z]+\.)?(facebook|fb)\.com\/\S+$/i, d.facebookUrl),
+    email: text(s.email, /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/, d.email),
+    preorderOpen: typeof s.preorderOpen === 'boolean' ? s.preorderOpen : d.preorderOpen,
+    advancePercent: whole(s.advancePercent, 10, 90) ?? d.advancePercent,
+    deliveryDays: min !== null && max !== null && min <= max ? { min, max } : d.deliveryDays,
+  };
 }
 
 const parsePayments = (raw: unknown): PaymentInfo | null =>

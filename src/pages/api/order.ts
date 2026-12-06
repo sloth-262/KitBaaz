@@ -7,20 +7,20 @@
 import type { APIRoute } from 'astro';
 import { TURNSTILE_SECRET_KEY } from 'astro:env/server';
 import { findOrderable, orderableProducts } from '../../data/products';
-import { getPrices, availablePayments } from '../../lib/site-data';
-import { site } from '../../data/site';
+import { getPrices, getShop, availablePayments } from '../../lib/site-data';
 import { validateOrder, orderTotals, type FieldErrors } from '../../lib/order';
 import { claimKey } from '../../lib/claim-key';
 import { postToSheet, sheetConfigured, linkSecret, NotConfiguredError } from '../../lib/sheet';
 
 export const prerender = false;
 
-type ErrorCode = 'bad_request' | 'invalid' | 'spam' | 'unavailable' | 'server';
+type ErrorCode = 'bad_request' | 'invalid' | 'spam' | 'closed' | 'unavailable' | 'server';
 
 const MESSAGES: Record<ErrorCode, string> = {
   bad_request: 'ফর্মটি পড়া যায়নি। আবার চেষ্টা করুন।',
   invalid: 'কিছু তথ্য ঠিক নেই। লাল চিহ্নিত ঘরগুলো দেখুন।',
   spam: 'যাচাই করা যায়নি। পাতাটি রিফ্রেশ করে আবার চেষ্টা করুন।',
+  closed: 'প্রি-অর্ডার এখন বন্ধ আছে, তাই অর্ডারটি নেওয়া হয়নি।',
   unavailable: 'এই মুহূর্তে অর্ডার নেওয়া যাচ্ছে না। একটু পরে আবার চেষ্টা করুন, অথবা আমাদের ফোন করুন।',
   server: 'অর্ডারটি জমা দেওয়া যায়নি। একটু পরে আবার চেষ্টা করুন, অথবা আমাদের ফোন করুন।',
 };
@@ -61,6 +61,9 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (!passed) return fail(400, 'spam');
   }
 
+  const shop = await getShop();
+  if (!shop.preorderOpen) return fail(409, 'closed');
+
   const prices = await getPrices(); // from the Sheet's Prices tab, never from the form
   const { input, errors } = validateOrder(raw, orderableProducts(prices).map((p) => p.slug));
   if (Object.keys(errors).length > 0) return fail(422, 'invalid', errors, input.kit);
@@ -69,7 +72,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   }
 
   const kit = findOrderable(prices, input.kit)!;
-  const totals = orderTotals(kit.price, input.quantity, site.advancePercent);
+  const totals = orderTotals(kit.price, input.quantity, shop.advancePercent);
 
   const order = {
     createdAt: new Date().toISOString(),

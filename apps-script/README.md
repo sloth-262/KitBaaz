@@ -32,11 +32,12 @@ script and alert emails all belong to KitBaaz.
 5. A popup shows `ORDER_WEBHOOK_SECRET = ...`. Copy it somewhere safe (the password manager).
    You can show it again any time with **KitBaaz > Show website secret**.
 
-You now have three tabs: **Orders**, **Summary**, **Settings**.
+You now have four tabs: **Orders**, **Summary**, **Settings**, **Prices**.
 
 ## 3. Fill in Settings
 
-In the **Settings** tab, fill in the **Value** column:
+Use the admin page on the website (**/admin > সেটিংস**), which checks what you type. Or fill in the **Value**
+column of the **Settings** tab yourself:
 
 | Setting | Example |
 |---|---|
@@ -51,7 +52,16 @@ In the **Settings** tab, fill in the **Value** column:
 | Bank routing number | needed for transfers from other banks |
 | Bank card number | optional |
 | Bangla QR text | the text inside your Bangla QR, see below |
-| Facebook page | `https://facebook.com/...` |
+| Facebook page | `https://www.facebook.com/...` |
+| Advance percent | `50` (10 to 90) |
+| Delivery days min, Delivery days max | `10` and `14` |
+| WhatsApp number, Phone number | `01XXXXXXXXX` |
+| Messenger username | the part after `m.me/` |
+| Contact email | shown on the website |
+| Pre-orders open | `Yes`, or `No` to stop taking new orders |
+
+The website adds the last five rows by itself, with the values it already shows, the first time it reads the Sheet.
+An empty contact is not shown on the website. A new advance percent applies to new orders only.
 
 **These settings also choose the ways to pay on the order form.** bKash, Nagad and Rocket are
 offered only while their number is filled in, bank transfer only while **Bank account number**
@@ -113,7 +123,7 @@ npx wrangler secret put ORDER_WEBHOOK_SECRET
 
 ## Changing kit prices
 
-Prices live in the **Prices** tab, one row per kit. The website adds a row for every kit it
+Use the admin page on the website (**/admin > দাম**), or the **Prices** tab. It has one row per kit. The website adds a row for every kit it
 sells the first time it reads the Sheet, so you only fill in **Price (Tk)**.
 
 - Type the full price in taka, e.g. `4500`. The website works out the advance.

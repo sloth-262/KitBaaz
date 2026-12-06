@@ -1,0 +1,140 @@
+---
+// Kit prices. The Sheet's Prices tab holds them.
+import Admin from '../../../layouts/Admin.astro';
+import { loadProblem } from '../../../lib/admin-orders';
+import { loadPrices, savePrices, type SaveResult } from '../../../lib/admin-shop';
+import { productsInSeries, SERIES, TEST_PRICE } from '../../../data/products';
+import { site } from '../../../data/site';
+import { formatTk, toBnDigits } from '../../../lib/bn';
+
+export const prerender = false;
+
+let problem = '';
+let errors: Record<string, string> = {};
+let typed: FormData | null = null;
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  let result: SaveResult;
+  try {
+    result = await savePrices(form);
+  } catch (err) {
+    console.error('Admin: prices not saved', err);
+    result = { ok: false, message: 'উত্তর আসেনি। সেভ হয়েছে কিনা নিচে দেখে নিন, না হলে আবার করুন।', fields: {} };
+  }
+  if (result.ok) return Astro.redirect(`/admin/kits/?done=${result.changed}`, 303);
+  problem = result.message;
+  errors = result.fields;
+  if (Object.keys(errors).length) typed = form;
+}
+
+let prices: Record<string, string> | null = null;
+let failed = '';
+try {
+  prices = await loadPrices();
+} catch (err) {
+  console.error('Admin: could not read prices', err);
+  failed = loadProblem(err);
+  Astro.response.status = 502;
+}
+
+const doneText = Astro.request.method === 'GET' ? Astro.url.searchParams.get('done') : null;
+const done = doneText && /^\d{1,3}$/.test(doneText) ? Number(doneText) : null;
+const groups = SERIES.map((s) => ({ ...s, kits: productsInSeries(s.id) })).filter((g) => g.kits.length);
+const value = (code: string) => {
+  const t = typed?.get(`price-${code}`);
+  return typeof t === 'string' ? t : (prices?.[code] ?? '');
+};
+// What customers see now for the saved price.
+const shown = (code: string, allowTestPrice?: boolean) => {
+  const p = prices?.[code] ?? '';
+  if (/^[1-9]\d*$/.test(p)) return formatTk(Number(p));
+  if (p) return `"${p}" পড়া যাচ্ছে না`;
+  return allowTestPrice && site.testPrices ? `পরীক্ষামূলক দাম ${formatTk(TEST_PRICE)}` : 'দাম শীঘ্রই';
+};
+---
+
+<Admin title="কিটের দাম" section="kits">
+  <h1>কিটের দাম</h1>
+  <p class="muted">
+    পুরো দাম টাকায় লিখুন। খালি রাখলে ওয়েবসাইটে "দাম শীঘ্রই" দেখাবে আর কিটটি অর্ডার করা যাবে না। নতুন দাম শুধু নতুন অর্ডারে
+    খাটবে।
+  </p>
+  {failed && <p class="alert" role="alert">{failed}</p>}
+  {problem && <p class="alert" role="alert">{problem}</p>}
+  {
+    done !== null && (
+      <p class="notice" role="status">
+        {done ? `${toBnDigits(done)}টি দাম সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।` : 'কোনো দাম বদলানো হয়নি।'}
+      </p>
+    )
+  }
+  {
+    prices && (
+      <form method="post">
+        {groups.map((g) => (
+          <section class="card">
+            <h2>{g.nameBn}</h2>
+            <ul class="prices">
+              {g.kits.map((k) => (
+                <li>
+                  <label for={`p-${k.code}`}>
+                    {k.nameBn}
+                    <span class="muted">
+                      {k.code} · এখন: {shown(k.code, k.allowTestPrice)}
+                    </span>
+                  </label>
+                  <div>
+                    <input type="hidden" name={`was-${k.code}`} value={prices![k.code] ?? ''} />
+                    <input
+                      id={`p-${k.code}`}
+                      name={`price-${k.code}`}
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      value={value(k.code)}
+                      aria-invalid={errors[k.code] ? 'true' : undefined}
+                    />
+                    {errors[k.code] && <p class="field__error">{errors[k.code]}</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        <div class="savebar">
+          <button class="btn btn--primary btn--block">দাম সেভ করুন</button>
+        </div>
+      </form>
+    )
+  }
+</Admin>
+
+<style>
+  .prices {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .prices li {
+    display: grid;
+    grid-template-columns: 1fr 112px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+  }
+  .prices label {
+    line-height: 1.45;
+  }
+  .prices label span {
+    display: block;
+    font-weight: 400;
+  }
+  .savebar {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 0;
+    background: var(--bg-soft);
+  }
+</style>

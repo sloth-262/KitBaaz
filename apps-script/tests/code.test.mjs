@@ -1320,3 +1320,138 @@ test('booking from the menu: a row booked meanwhile is not booked again', () => 
   assert.match(env.run('bookRows_(plan.ready)')[0], /^✗ .*already booked/);
   assert.equal(env.fetches.length, 0);
 });
+
+/* ---------------- admin page: prices and settings ---------------- */
+
+const SITE_OWN = { 'WhatsApp number': '01712345678', 'Phone number': '', 'Messenger username': '', 'Contact email': 'shop@example.com', 'Pre-orders open': 'Yes' };
+const siteCall = (env, settings = SITE_OWN) => post(env, { secret: env.secret, action: 'siteData', kits: KITS, settings });
+const saveSettings = (env, changes, rev = admin(env, 'adminSettings').rev) =>
+  admin(env, 'adminSaveSettings', { rev, changes, by: 'kitbaaz@gmail.com' });
+const settingRow = (env, name) => env.ss.getSheetByName('Settings').data.filter((r) => r[0] === name);
+
+test('site settings: missing rows are added with the website\'s values, once, and then the Sheet decides', () => {
+  const env = setUp();
+  const first = siteCall(env);
+  assert.deepEqual({ ...first.settings }, {
+    whatsapp: '01712345678', phone: null, messenger: null, facebook: null, email: 'shop@example.com',
+    preorderOpen: true, advancePercent: '50', daysMin: '10', daysMax: '14',
+  });
+  saveSettings(env, { whatsapp: '', preorderOpen: 'No' });
+  const second = siteCall(env); // the website still sends its own number: not used any more
+  assert.equal(second.settings.whatsapp, null);
+  assert.equal(second.settings.preorderOpen, false);
+  assert.equal(settingRow(env, 'WhatsApp number').length, 1);
+  env.ctx.setupSheet();
+  assert.equal(siteCall(env).settings.whatsapp, null);
+});
+
+test('site settings: the website cannot add other rows, or formulas', () => {
+  const env = setUp();
+  siteCall(env, { ...SITE_OWN, 'bKash number': '01999999999', Extra: 'x', 'Contact email': '=1+1' });
+  assert.equal(settingRow(env, 'bKash number')[0][1], '');
+  assert.equal(settingRow(env, 'Extra').length, 0);
+  assert.equal(settingRow(env, 'Contact email')[0][1], ' =1+1');
+});
+
+test('pre-orders open: understands what people type', () => {
+  const env = setUp();
+  for (const v of ['No', 'no', 'বন্ধ', 'না', 'FALSE', 'closed', 'off']) assert.equal(env.ctx.isOpen_(v), false, v);
+  for (const v of ['Yes', '', 'হ্যাঁ', 'TRUE']) assert.equal(env.ctx.isOpen_(v), true, v);
+});
+
+test('admin settings: need the website secret', () => {
+  const env = setUp();
+  for (const action of ['adminPrices', 'adminSavePrices', 'adminSettings', 'adminSaveSettings']) {
+    assert.equal(post(env, { secret: 'nope', action }).error, 'forbidden');
+  }
+});
+
+test('admin settings: a payment number is saved as text, reaches the website and is emailed to everyone', () => {
+  const env = setUp();
+  saveSettings(env, { alertEmail: 'shakil@example.com' });
+  env.mails.length = 0;
+  assert.deepEqual(saveSettings(env, { bkash: '+880 1812-345678', alertEmail: 'new@example.com' }).changed.sort(), ['alertEmail', 'bkash']);
+  assert.equal(siteCall(env).payments.bkash.number, '01812345678');
+  assert.deepEqual(env.mails.map((m) => m.to).sort(), ['new@example.com', 'owner@example.com', 'shakil@example.com']);
+  assert.match(env.mails[0].body, /bKash number: \(খালি\) → 01812345678/);
+  assert.match(env.mails[0].body, /kitbaaz@gmail\.com/);
+});
+
+test('admin settings: ordinary changes send no email; saving the same values changes nothing', () => {
+  const env = setUp();
+  siteCall(env);
+  env.mails.length = 0;
+  assert.deepEqual(saveSettings(env, { advancePercent: '40', daysMax: '20' }).changed.sort(), ['advancePercent', 'daysMax']);
+  assert.equal(env.mails.length, 0);
+  assert.deepEqual(saveSettings(env, admin(env, 'adminSettings').values).changed, []);
+});
+
+test('admin settings: wrong values are refused and nothing is saved', () => {
+  const env = setUp();
+  siteCall(env);
+  const bad = {
+    preorderOpen: 'maybe', advancePercent: '0', daysMin: 'x', whatsapp: '123', messenger: 'a b', facebook: 'javascript:alert(1)', email: 'x',
+    bkash: '0171234567', rocket: '12', accountNumber: 'abc', routing: '12345', qr: 'https://example.com', alertEmail: '', defaultCourier: 'DHL', parcelWeight: '0',
+  };
+  const before = JSON.stringify(env.ss.getSheetByName('Settings').data);
+  const res = saveSettings(env, { ...bad, bankName: 'DBBL' });
+  assert.equal(res.error, 'invalid');
+  assert.deepEqual(res.fields.sort(), Object.keys(bad).sort());
+  assert.deepEqual(saveSettings(env, { daysMin: '30' }).fields, ['daysMax']); // longer than the maximum
+  assert.equal(JSON.stringify(env.ss.getSheetByName('Settings').data), before);
+});
+
+test('admin settings: a valid Bangla QR is accepted, a damaged one is not', () => {
+  const env = setUp();
+  const good = QR_BODY + env.ctx.crc16_(QR_BODY);
+  assert.deepEqual(saveSettings(env, { qr: good }).changed, ['qr']);
+  assert.deepEqual(saveSettings(env, { qr: good.replace('DHAKA', 'DHAKB') }).fields, ['qr']);
+});
+
+test('admin settings: an old page cannot overwrite a newer change', () => {
+  const env = setUp();
+  const { rev } = admin(env, 'adminSettings');
+  saveSettings(env, { nagad: '01712345678' });
+  assert.equal(saveSettings(env, { nagad: '01812345678' }, rev).error, 'changed');
+});
+
+test('admin prices: saved all together or not at all, and the website gets them', () => {
+  const env = setUp();
+  assert.deepEqual({ ...admin(env, 'adminPrices', { kits: KITS }).prices }, { QE001: '', QD001: '' });
+  const save = (changes) => admin(env, 'adminSavePrices', { changes });
+  assert.deepEqual(save([{ code: 'QE001', from: '', to: '5200' }, { code: 'QD001', from: '', to: '9500' }]), { ok: true, changed: 2 });
+  assert.deepEqual({ ...siteCall(env).prices }, { QE001: 5200, QD001: 9500 });
+  for (const to of ['0', '-5', '12.5', 'ask', '99999999', '=1']) {
+    assert.deepEqual(save([{ code: 'QE001', from: '5200', to: '1' }, { code: 'QD001', from: '9500', to }]).fields, ['QD001'], to);
+  }
+  assert.deepEqual(save([{ code: 'QE001', from: '4000', to: '6000' }]), { ok: false, error: 'changed', fields: ['QE001'] });
+  assert.equal(save([{ code: 'NOPE1', from: '', to: '6000' }]).error, 'changed');
+  assert.deepEqual({ ...siteCall(env).prices }, { QE001: 5200, QD001: 9500 });
+  save([{ code: 'QD001', from: '9500', to: '' }]); // back to "price coming soon"
+  assert.deepEqual({ ...siteCall(env).prices }, { QE001: 5200 });
+});
+
+test('an order keeps its own advance percent in its message after the setting changes', () => {
+  const env = setUp();
+  post(env, { secret: env.secret, order: order() }); // 9000, advance 4500
+  saveSettings(env, { advancePercent: '30' });
+  env.ctx.refreshMessage_(env.orders, env.cols, 2, env.ctx.readSettings_());
+  assert.match(env.cell(2, 'message'), /অগ্রিম \(৫০%\): ৳ ৪,৫০০/);
+});
+
+test('site settings: a row that is not there yet is left out, so the website keeps its own value', () => {
+  const env = setUp();
+  const { settings } = post(env, { secret: env.secret, action: 'siteData', kits: [] }); // a website that sends no settings
+  for (const key of ['whatsapp', 'phone', 'messenger', 'email', 'preorderOpen']) assert.equal(key in settings, false, key);
+  assert.equal(settings.facebook, null); // this row exists and is empty
+  assert.equal(settings.advancePercent, '50');
+});
+
+test('admin settings: the change is saved and confirmed even if the alert email cannot be sent', () => {
+  const env = setUp();
+  const { rev } = admin(env, 'adminSettings');
+  env.ctx.MailApp.sendEmail = () => { throw new Error('Service invoked too many times for one day: email.'); };
+  env.ctx.Session.getEffectiveUser = () => { throw new Error('no permission'); };
+  assert.deepEqual(saveSettings(env, { bkash: '01712345678' }, rev), { ok: true, changed: ['bkash'] });
+  assert.equal(admin(env, 'adminSettings').values.bkash, '01712345678');
+});

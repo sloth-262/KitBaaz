@@ -3,11 +3,15 @@ import PolicyPage from '../components/PolicyPage.astro';
 import { site, whatsappLink, messengerLink } from '../data/site';
 import { policy } from '../data/policy';
 import { toBnDigits } from '../lib/bn';
+import { getShop } from '../lib/site-data';
 
-const advance = toBnDigits(site.advancePercent);
-const days = `${toBnDigits(site.deliveryDays.min)}–${toBnDigits(site.deliveryDays.max)}`;
-const wa = whatsappLink('আসসালামু আলাইকুম, KitBaaz-এর কিট সম্পর্কে জানতে চাই।');
-const messenger = messengerLink();
+// Rendered on each visit, so it follows the settings in the Sheet.
+export const prerender = false;
+const shop = await getShop();
+const advance = toBnDigits(shop.advancePercent);
+const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
+const wa = whatsappLink(shop, 'আসসালামু আলাইকুম, KitBaaz-এর কিট সম্পর্কে জানতে চাই।');
+const messenger = messengerLink(shop);
 ---
 
 <PolicyPage title="আমাদের সম্পর্কে" description={`${site.name}: ${site.tagline}। আমরা কারা, কীভাবে কাজ করি আর কীভাবে যোগাযোগ করবেন।`}>
@@ -25,11 +29,11 @@ const messenger = messengerLink();
 
   <h2>যোগাযোগ</h2>
   <ul>
-    <li>ফোন: {site.phone ? <a href={`tel:${site.phone}`}>{toBnDigits(site.phone)}</a> : 'শীঘ্রই'}</li>
+    <li>ফোন: {shop.phone ? <a href={`tel:${shop.phone}`}>{toBnDigits(shop.phone)}</a> : 'শীঘ্রই'}</li>
     <li>WhatsApp: {wa ? <a href={wa}>মেসেজ পাঠান</a> : 'শীঘ্রই'}</li>
     <li>Messenger: {messenger ? <a href={messenger}>মেসেজ পাঠান</a> : 'শীঘ্রই'}</li>
-    <li>ইমেইল: {site.email ? <a href={`mailto:${site.email}`}>{site.email}</a> : 'শীঘ্রই'}</li>
-    {site.facebookUrl && <li>Facebook: <a href={site.facebookUrl}>{site.name}-এর পেজ</a></li>}
+    <li>ইমেইল: {shop.email ? <a href={`mailto:${shop.email}`}>{shop.email}</a> : 'শীঘ্রই'}</li>
+    {shop.facebookUrl && <li>Facebook: <a href={shop.facebookUrl}>{site.name}-এর পেজ</a></li>}
     {policy.address && <li>ঠিকানা: {policy.address}</li>}
     {policy.tradeLicence && <li>ট্রেড লাইসেন্স নম্বর: {policy.tradeLicence}</li>}
   </ul>

@@ -3,6 +3,7 @@
 // the WhatsApp message Shakil sends once the advance is confirmed.
 import Base from '../layouts/Base.astro';
 import { site, whatsappLink } from '../data/site';
+import { getShop } from '../lib/site-data';
 import { getTracking, normalizeTrackingId, formatTrackingId, type TrackedOrder } from '../lib/track';
 import { courierTrackingUrl, shipmentTrackingUrl } from '../lib/couriers';
 import { formatTk, toBnDigits } from '../lib/bn';
@@ -10,6 +11,7 @@ import { formatTk, toBnDigits } from '../lib/bn';
 export const prerender = false;
 Astro.response.headers.set('cache-control', 'private, no-store');
 
+const shop = await getShop();
 const raw = Astro.url.searchParams.get('t');
 const id = normalizeTrackingId(raw);
 let order: TrackedOrder | null = null;
@@ -52,7 +54,7 @@ if (order?.eta) {
 
 const shipUrl = order?.shipTracking ? shipmentTrackingUrl(order.shipTracking) : null;
 const courierUrl = order?.courier && order.courierId ? courierTrackingUrl(order.courier, order.courierId) : null;
-const wa = whatsappLink(order ? `আমার অর্ডার ${order.orderId} (ট্র্যাকিং আইডি ${order.trackingId}) সম্পর্কে জানতে চাই।` : undefined);
+const wa = whatsappLink(shop, order ? `আমার অর্ডার ${order.orderId} (ট্র্যাকিং আইডি ${order.trackingId}) সম্পর্কে জানতে চাই।` : undefined);
 const delivered = current === STEPS.length - 1;
 // Arrived straight from a successful online payment (/api/pay/success).
 const justPaid = Astro.url.searchParams.get('paid') === '1' && Boolean(order) && !cancelled;
@@ -174,7 +176,7 @@ const justPaid = Astro.url.searchParams.get('paid') === '1' && Boolean(order) &&
         {wa && <a class="btn btn--outline" href={wa}>প্রশ্ন থাকলে WhatsApp করুন</a>}
         <a class="btn btn--outline" href="/">হোম পেজ</a>
       </div>
-      <p class="muted">{site.name} · অগ্রিম পাওয়ার পর সাধারণত {toBnDigits(site.deliveryDays.min)}–{toBnDigits(site.deliveryDays.max)} দিনে ডেলিভারি।</p>
+      <p class="muted">{site.name} · অগ্রিম পাওয়ার পর সাধারণত {toBnDigits(shop.deliveryDays.min)}–{toBnDigits(shop.deliveryDays.max)} দিনে ডেলিভারি।</p>
     </div>
   </section>
 </Base>

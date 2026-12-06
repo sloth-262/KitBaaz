@@ -1,20 +1,38 @@
-// Business-wide settings. Edit these values; every page reads them.
-// Values set to null are not known yet, and the site shows "শীঘ্রই" (coming soon) instead.
+// Business-wide settings.
+
+// Contact details and pre-order terms. Shakil changes them at /admin/settings/
+// (kept in the Sheet's Settings tab); pages read them with getShop() in
+// src/lib/site-data.ts. null = not known yet, and the site shows "শীঘ্রই".
+export type Shop = {
+  whatsapp: string | null; // international format without +, e.g. '8801XXXXXXXXX'
+  phone: string | null; // e.g. '01XXXXXXXXX'
+  messengerUsername: string | null; // the part after m.me/
+  facebookUrl: string | null;
+  email: string | null;
+  preorderOpen: boolean; // false: no pre-order buttons, and the server refuses orders
+  advancePercent: number;
+  deliveryDays: { min: number; max: number };
+};
 
 export const site = {
   name: 'KitBaaz',
   tagline: 'সবার জন্য রোবোটিক্স',
 
-  // TODO(Shakil): confirm contact details.
-  phone: null as string | null, // e.g. '01XXXXXXXXX'
-  whatsapp: '8801402329251' as string | null, // international format without +, e.g. '8801XXXXXXXXX'
-  messengerUsername: null as string | null, // the part after m.me/
-  facebookUrl: null as string | null,
-  email: 'kitbaaz@gmail.com' as string | null,
+  email: 'kitbaaz@gmail.com', // the shop's own address, sent to SSLCommerz
 
-  // Pre-order terms shown across the site.
-  advancePercent: 50,
-  deliveryDays: { min: 10, max: 14 },
+  // Used only to fill in the Sheet the first time, and if the Sheet has never
+  // been reachable. Change the real values at /admin/settings/.
+  // TODO: replace the WhatsApp number (a test number) with Shakil's here too.
+  defaults: {
+    whatsapp: '8801402329251',
+    phone: null,
+    messengerUsername: null,
+    facebookUrl: null,
+    email: 'kitbaaz@gmail.com',
+    preorderOpen: true,
+    advancePercent: 50,
+    deliveryDays: { min: 10, max: 14 },
+  } as Shop,
 
   // Ways to pay the advance. The numbers and bank details are NOT here: they
   // are kept only in the Sheet's Settings tab, and the thank-you page reads
@@ -31,9 +49,6 @@ export const site = {
     bank: { labelBn: 'ব্যাংক ট্রান্সফার', howBn: '' },
   },
 
-  // Shows the pre-order buttons on the landing and product pages.
-  preorderOpen: true,
-
   // While true, kits without a price use the test price (products.ts, TEST_PRICE)
   // on the live site too, with a "test price, don't send money" notice, and their
   // orders are marked "website-test" in the Sheet's Source column.
@@ -44,10 +59,10 @@ export const site = {
 export const paymentLabelsBn = (methods: readonly (keyof typeof site.payments)[]) =>
   methods.map((m) => site.payments[m].labelBn);
 
-export const whatsappLink = (text?: string) =>
-  site.whatsapp
-    ? `https://wa.me/${site.whatsapp}${text ? `?text=${encodeURIComponent(text)}` : ''}`
+export const whatsappLink = (shop: Shop, text?: string) =>
+  shop.whatsapp
+    ? `https://wa.me/${shop.whatsapp}${text ? `?text=${encodeURIComponent(text)}` : ''}`
     : null;
 
-export const messengerLink = () =>
-  site.messengerUsername ? `https://m.me/${site.messengerUsername}` : null;
+export const messengerLink = (shop: Shop) =>
+  shop.messengerUsername ? `https://m.me/${shop.messengerUsername}` : null;

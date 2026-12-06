@@ -3,12 +3,16 @@ import PolicyPage from '../components/PolicyPage.astro';
 import { site, whatsappLink } from '../data/site';
 import { policy } from '../data/policy';
 import { toBnDigits } from '../lib/bn';
+import { getShop } from '../lib/site-data';
 
-const maxDays = toBnDigits(site.deliveryDays.max);
-const lateDays = toBnDigits(site.deliveryDays.max + policy.lateGraceDays);
+// Rendered on each visit, so it follows the settings in the Sheet.
+export const prerender = false;
+const shop = await getShop();
+const maxDays = toBnDigits(shop.deliveryDays.max);
+const lateDays = toBnDigits(shop.deliveryDays.max + policy.lateGraceDays);
 const hours = toBnDigits(policy.damageReportHours);
 const refundDays = toBnDigits(policy.refundWorkingDays);
-const wa = whatsappLink('আমার অর্ডার বাতিল / টাকা ফেরত নিয়ে কথা বলতে চাই। অর্ডার নম্বর: ');
+const wa = whatsappLink(shop, 'আমার অর্ডার বাতিল / টাকা ফেরত নিয়ে কথা বলতে চাই। অর্ডার নম্বর: ');
 ---
 
 <PolicyPage title="ফেরত ও বাতিল নীতি" description={`${site.name}-এ অর্ডার বাতিল, কিট বদল ও টাকা ফেরতের নিয়ম।`}>
@@ -63,6 +67,6 @@ const wa = whatsappLink('আমার অর্ডার বাতিল / ট�
   <p>
     অর্ডার নম্বর লিখে{' '}
     {wa ? <a href={wa}>WhatsApp-এ মেসেজ পাঠান</a> : 'WhatsApp-এ মেসেজ পাঠান'}
-    {site.email && <> অথবা <a href={`mailto:${site.email}`}>{site.email}</a>-এ ইমেইল করুন</>}।
+    {shop.email && <> অথবা <a href={`mailto:${shop.email}`}>{shop.email}</a>-এ ইমেইল করুন</>}।
   </p>
 </PolicyPage>

@@ -3,20 +3,23 @@ import Base from '../layouts/Base.astro';
 import { site, whatsappLink } from '../data/site';
 import TestPriceNote from '../components/TestPriceNote.astro';
 import { activeProducts, orderableProducts } from '../data/products';
-import { getPrices } from '../lib/site-data';
+import { getPrices, getShop } from '../lib/site-data';
 import { toBnDigits } from '../lib/bn';
 
-// Rendered on each visit, so the test-price notice follows the Sheet's prices.
+// Rendered on each visit, so the test-price notice and the terms follow the Sheet.
 export const prerender = false;
 const prices = await getPrices();
 
-const advancePct = toBnDigits(site.advancePercent);
-const days = `${toBnDigits(site.deliveryDays.min)}–${toBnDigits(site.deliveryDays.max)}`;
-const wa = whatsappLink();
+const shop = await getShop();
+// This order's own percent, from the link: the setting may have changed since.
+const [total, advance] = ['total', 'advance'].map((k) => Number(Astro.url.searchParams.get(k)));
+const advancePct = toBnDigits(total > 0 && advance > 0 && advance <= total ? Math.round((100 * advance) / total) : shop.advancePercent);
+const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
+const wa = whatsappLink(shop);
 const pageData = JSON.stringify({
   payments: site.payments,
   kits: Object.fromEntries(activeProducts().map((k) => [k.slug, k.nameBn])),
-  whatsapp: site.whatsapp,
+  whatsapp: shop.whatsapp,
 });
 ---
 

@@ -156,7 +156,7 @@ function result(reply: Awaited<ReturnType<typeof postToSheet>>): Result {
 // The old Apps Script does not know the admin actions and answers as if it got a
 // broken order.
 export class OldScriptError extends Error {}
-const sheetError = (error: unknown) =>
+export const sheetError = (error: unknown) =>
   error === 'missing_order' ? new OldScriptError('Apps Script is not updated') : new Error(`Sheet refused: ${error}`);
 
 export const loadProblem = (err: unknown) =>

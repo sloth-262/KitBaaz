@@ -5,8 +5,8 @@ import Base from '../../layouts/Base.astro';
 import KitImage from '../../components/KitImage.astro';
 import TestPriceNote from '../../components/TestPriceNote.astro';
 import { activeProducts, advanceAmount, findOrderable } from '../../data/products';
-import { site, whatsappLink, paymentLabelsBn } from '../../data/site';
-import { getPrices, availablePayments } from '../../lib/site-data';
+import { whatsappLink, paymentLabelsBn } from '../../data/site';
+import { getPrices, getShop, availablePayments } from '../../lib/site-data';
 import { toBnDigits, formatTk } from '../../lib/bn';
 
 export const prerender = false;
@@ -14,15 +14,16 @@ export const prerender = false;
 const kit = activeProducts().find((k) => k.slug === Astro.params.slug);
 if (!kit) return Astro.rewrite('/404');
 
-const advancePct = toBnDigits(site.advancePercent);
-const days = `${toBnDigits(site.deliveryDays.min)}–${toBnDigits(site.deliveryDays.max)}`;
+const shop = await getShop();
+const advancePct = toBnDigits(shop.advancePercent);
+const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
 const orderable = findOrderable(await getPrices(), kit.slug); // includes the test price while site.testPrices is on
 const price = orderable ? formatTk(orderable.price) : null;
-const advance = orderable ? formatTk(advanceAmount(orderable.price, site.advancePercent)) : null;
+const advance = orderable ? formatTk(advanceAmount(orderable.price, shop.advancePercent)) : null;
 const orderHref = `/order/?kit=${kit.slug}`;
-const wa = whatsappLink(`আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code}) সম্পর্কে জানতে চাই।`);
-const priceWa = whatsappLink(`আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code})-এর দাম জানতে চাই।`);
-const canOrder = site.preorderOpen && Boolean(orderable);
+const wa = whatsappLink(shop, `আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code}) সম্পর্কে জানতে চাই।`);
+const priceWa = whatsappLink(shop, `আসসালামু আলাইকুম, ${kit.nameBn} (${kit.code})-এর দাম জানতে চাই।`);
+const canOrder = shop.preorderOpen && Boolean(orderable);
 const payments = paymentLabelsBn(await availablePayments()).join(', ');
 
 const faqs = [
@@ -97,7 +98,7 @@ const faqs = [
           {
             canOrder ? (
               <a class="btn btn--primary" href={orderHref}>প্রি-অর্ডার করুন</a>
-            ) : site.preorderOpen && priceWa ? (
+            ) : shop.preorderOpen && priceWa ? (
               <a class="btn btn--primary" href={priceWa}>দাম জানতে WhatsApp করুন</a>
             ) : (
               <span class="btn btn--primary" aria-disabled="true">প্রি-অর্ডার শীঘ্রই শুরু</span>
@@ -168,7 +169,7 @@ const faqs = [
       {
         canOrder ? (
           <a class="btn btn--primary" href={orderHref}>প্রি-অর্ডার</a>
-        ) : site.preorderOpen && priceWa ? (
+        ) : shop.preorderOpen && priceWa ? (
           <a class="btn btn--primary" href={priceWa}>দাম জানুন</a>
         ) : (
           <span class="btn btn--primary" aria-disabled="true">শীঘ্রই</span>
