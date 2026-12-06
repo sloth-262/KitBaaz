@@ -7,11 +7,12 @@
   },
   "scripts": {
     "dev": "astro dev",
+    "db:local": "wrangler d1 migrations apply kitbaaz --local --config wrangler.jsonc",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
     "generate-types": "wrangler types",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "astro build && wrangler d1 migrations apply kitbaaz --remote --config wrangler.jsonc && wrangler deploy",
     "check": "astro check",
     "fake-sheet": "node apps-script/tests/fake-server.mjs",
     "test:apps-script": "node --test apps-script/tests/code.test.mjs"

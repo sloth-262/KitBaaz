@@ -123,7 +123,7 @@ npx wrangler secret put ORDER_WEBHOOK_SECRET
 
 ## Changing kit prices
 
-Use the admin page on the website (**/admin > দাম**), or the **Prices** tab. It has one row per kit. The website adds a row for every kit it
+Use the admin page on the website (**/admin > কিট**), or the **Prices** tab. It has one row per kit. The website adds a row for every kit it
 sells the first time it reads the Sheet, so you only fill in **Price (Tk)**.
 
 - Type the full price in taka, e.g. `4500`. The website works out the advance.

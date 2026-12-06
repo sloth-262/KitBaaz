@@ -1,15 +1,16 @@
-// What the website reads from the Google Sheet: kit prices (Prices tab),
-// payment details and shop settings (Settings tab). Server-only.
+// What the public site shows: the kits (database, src/lib/kits.ts), and their
+// prices, the payment details and the shop settings (Google Sheet). Server-only.
 //
-// The Sheet is slow (1–3 s) and has daily limits, so the last copy is kept in
-// memory and in Cloudflare KV (SITE_CACHE). A copy older than FRESH_MS is still
-// served at once while a fresh one is fetched in the background, so a price
+// The Sheet is slow (1–3 s) and has daily limits, so the last copy of all this is
+// kept in memory and in Cloudflare KV (SITE_CACHE). A copy older than FRESH_MS is
+// still served at once while a fresh one is fetched in the background, so a price
 // changed in the Sheet shows on the site within a few minutes. Changes made on
 // the admin page are fetched at once (refreshSiteData).
 
 import { env, waitUntil } from 'cloudflare:workers';
 import { postToSheet, sheetConfigured } from './sheet';
-import { products } from '../data/products';
+import { readKits } from './kits';
+import type { Product } from '../data/products';
 import { parseBanglaQr } from './bangla-qr';
 import { normalizePhone, PAYMENT_METHODS, type PaymentMethod } from './order';
 import { site, type Shop } from '../data/site';
@@ -30,49 +31,49 @@ export type QrInfo = { payload: string | null };
 export type PaymentInfo = { bkash: WalletInfo; nagad: WalletInfo; rocket: WalletInfo; qr?: QrInfo; bank: BankInfo };
 export type Prices = Record<string, number>; // kit code -> price in Tk
 
-// shop is missing in copies cached before it was added.
-export type SiteData = { payments: PaymentInfo | null; prices: Prices; shop?: Shop };
+export type SiteData = { kits: Product[]; prices: Prices; payments: PaymentInfo | null; shop: Shop };
 
-const KEY = 'site-data-v1';
+const KEY = 'site-data-v2';
 // 3 minutes keeps KV writes under the free plan's 1,000 a day even with steady traffic.
 const FRESH_MS = 3 * 60 * 1000;
-const RETRY_MS = 60 * 1000; // after a failed read with nothing stored
+const RETRY_MS = 60 * 1000; // after a read that could not get everything
+const READ_MS = 30 * 1000; // longer than a read takes
 
-type Entry = { at: number; data: SiteData };
+// at: when the read started. complete: false = the Sheet or the database could
+// not be read, so that part is from an older copy, or missing.
+type Entry = { at: number; complete: boolean; data: SiteData };
 let memory: Entry | null = null;
-let refreshing: Promise<Entry | null> | null = null;
+let lastRead = 0; // when this server last started a read
 
-const EMPTY: SiteData = { payments: null, prices: {} };
+const EMPTY: SiteData = { kits: [], prices: {}, payments: null, shop: site.defaults };
+
+const fresh = (e: Entry) => Date.now() - e.at < (e.complete ? FRESH_MS : RETRY_MS);
 
 export async function getSiteData(): Promise<SiteData> {
-  if (!sheetConfigured()) return EMPTY; // local development without a Sheet
   if (memory && fresh(memory)) return memory.data;
 
   const stored = await readKv();
   if (stored && (!memory || stored.at > memory.at)) memory = stored;
-  if (memory) {
-    if (!fresh(memory)) waitUntil(refresh().then(() => undefined));
-    return memory.data;
-  }
   // Nothing stored yet (first visit after a deploy): wait for the Sheet once.
-  return (await refresh())?.data ?? EMPTY;
+  if (!memory) return (await refresh()).data;
+  // One visitor at a time fetches the new copy.
+  if (!fresh(memory) && Date.now() - lastRead > READ_MS) waitUntil(refresh());
+  return memory.data;
 }
+
+// The kits customers see. The admin page reads the database itself.
+export const getKits = async () => (await getSiteData()).kits.filter((k) => k.active);
 
 export const getPrices = async () => (await getSiteData()).prices;
 
 // Contact details and pre-order terms, for every page that shows them.
-export const getShop = async (): Promise<Shop> => (await getSiteData()).shop ?? site.defaults;
+export const getShop = async () => (await getSiteData()).shop;
 
-// Call after changing the Sheet from the admin page, so the site shows it soon.
-// A read that was already under way may have missed the change, so it is
-// waited for and a new one started.
-export function refreshSiteData(): void {
-  if (!sheetConfigured()) return;
-  waitUntil((refreshing ?? Promise.resolve(null)).then(() => refresh()).then(() => undefined));
-}
+// Call after a change on the admin page, so the site shows it soon.
+export const refreshSiteData = () => waitUntil(refresh());
 
 // Sent to the Sheet so it can add a Prices row for any kit it does not list yet.
-export const kitList = () => products.filter((p) => p.active).map((p) => ({ code: p.code, name: p.name }));
+export const kitList = (kits: Product[]) => kits.map((k) => ({ code: k.code, name: k.name }));
 
 // The ways to pay the advance that the site offers right now. Shakil turns
 // them on and off in the Sheet's Settings tab:
@@ -95,42 +96,43 @@ export async function availablePayments(): Promise<PaymentMethod[]> {
   return offered.length ? offered : PAYMENT_METHODS.filter((m) => m !== 'online' && m !== 'qr');
 }
 
-const fresh = (e: Entry) => Date.now() - e.at < FRESH_MS;
+// Reads everything again. Never fails: what cannot be read is kept from the last copy.
+async function refresh(): Promise<Entry> {
+  const at = Date.now();
+  lastRead = at;
+  let complete = true;
+  const failed = (what: string) => (err: unknown) => {
+    console.error(`Could not read ${what}`, err);
+    complete = false;
+    return null;
+  };
+  const kits = await readKits().catch(failed('the kits. In local development, run "npm run db:local" once'));
+  const sheet = sheetConfigured() // not in local development without a Sheet
+    ? await readSheet(kits ?? memory?.data.kits ?? []).catch(failed('prices and settings from the Sheet'))
+    : null;
 
-function refresh(): Promise<Entry | null> {
-  refreshing ??= (async () => {
-    try {
-      const reply = await postToSheet({
-        action: 'siteData',
-        kits: kitList(),
-        // Fills in the Settings rows the Sheet does not have yet (SITE_SETTINGS in Code.gs).
-        settings: {
-          'WhatsApp number': normalizePhone(site.defaults.whatsapp ?? '') ?? '',
-          'Phone number': site.defaults.phone ?? '',
-          'Messenger username': site.defaults.messengerUsername ?? '',
-          'Contact email': site.defaults.email ?? '',
-          'Pre-orders open': site.defaults.preorderOpen ? 'Yes' : 'No',
-        },
-      });
-      if (!reply.ok) throw new Error(`Sheet rejected siteData: ${reply.error}`);
-      const entry: Entry = {
-        at: Date.now(),
-        data: { payments: parsePayments(reply.payments), prices: parsePrices(reply.prices), shop: parseShop(reply.settings) },
-      };
-      memory = entry;
-      await env.SITE_CACHE.put(KEY, JSON.stringify(entry)).catch((err) => console.error('KV write failed', err));
-      return entry;
-    } catch (err) {
-      console.error('Could not read prices and payment details from the Sheet', err);
-      // Keep the last good copy. With none, remember the failure for RETRY_MS so
-      // every page does not wait for the Sheet again.
-      memory ??= { at: Date.now() - FRESH_MS + RETRY_MS, data: EMPTY };
-      return memory;
-    } finally {
-      refreshing = null;
-    }
-  })();
-  return refreshing;
+  // A read that started later may have finished first: that one is newer.
+  if (memory && memory.at > at) return memory;
+  memory = { at, complete, data: { ...(memory?.data ?? EMPTY), ...sheet, ...(kits && { kits }) } };
+  if (complete) await env.SITE_CACHE.put(KEY, JSON.stringify(memory)).catch((err) => console.error('KV write failed', err));
+  return memory;
+}
+
+async function readSheet(kits: Product[]): Promise<Omit<SiteData, 'kits'>> {
+  const reply = await postToSheet({
+    action: 'siteData',
+    kits: kitList(kits),
+    // Fills in the Settings rows the Sheet does not have yet (SITE_SETTINGS in Code.gs).
+    settings: {
+      'WhatsApp number': normalizePhone(site.defaults.whatsapp ?? '') ?? '',
+      'Phone number': site.defaults.phone ?? '',
+      'Messenger username': site.defaults.messengerUsername ?? '',
+      'Contact email': site.defaults.email ?? '',
+      'Pre-orders open': site.defaults.preorderOpen ? 'Yes' : 'No',
+    },
+  });
+  if (!reply.ok) throw new Error(`Sheet rejected siteData: ${reply.error}`);
+  return { payments: parsePayments(reply.payments), prices: parsePrices(reply.prices), shop: parseShop(reply.settings) };
 }
 
 async function readKv(): Promise<Entry | null> {

@@ -1,0 +1,69 @@
+---
+// One kit: its text, photo, and whether customers see it. Prices are on the list.
+import Admin from '../../../layouts/Admin.astro';
+import KitForm from '../../../components/KitForm.astro';
+import { removeKit, saveKit, type KitErrors } from '../../../lib/admin-kits';
+import { readKit, type StoredKit } from '../../../lib/kits';
+
+export const prerender = false;
+
+const { code = '' } = Astro.params;
+let problem = '';
+let errors: KitErrors = {};
+let typed: FormData | null = null;
+let kit: StoredKit | null = null;
+let failed = false;
+
+try {
+  kit = await readKit(code);
+  if (kit && Astro.request.method === 'POST') {
+    const form = await Astro.request.formData();
+    const deleting = form.get('do') === 'delete';
+    const result = deleting ? await removeKit(form, kit) : await saveKit(form, kit);
+    if (result.ok) return Astro.redirect(deleting ? `/admin/kits/?deleted=${kit.code}` : `/admin/kits/${kit.code}/?done=saved`, 303);
+    problem = result.message;
+    errors = result.errors;
+    if (Object.keys(errors).length) typed = form;
+  }
+} catch (err) {
+  console.error('Admin: kit', code, err);
+  if (kit) problem = 'উত্তর আসেনি। সেভ হয়েছে কিনা দেখতে পাতাটি আবার খুলুন।';
+  else failed = true;
+}
+if (!kit) Astro.response.status = failed ? 502 : 404;
+const done = Astro.request.method === 'GET' && Astro.url.searchParams.get('done') === 'saved';
+---
+
+<Admin title={kit?.nameBn ?? 'কিট'} section="kits">
+  <p><a href="/admin/kits/">← সব কিট</a></p>
+  {failed && <p class="alert" role="alert">কিটের তথ্য আনা যায়নি। একটু পরে পাতাটি রিফ্রেশ করুন।</p>}
+  {!kit && !failed && <p class="alert">এই কোডের কোনো কিট নেই।</p>}
+  {
+    kit && (
+      <>
+        <h1>{kit.nameBn}</h1>
+        <p>
+          {kit.code} {!kit.active && <span class="badge" data-status="Cancelled">লুকানো</span>} ·{' '}
+          <a href={`/kits/${kit.slug}/?preview`} target="_blank">কেমন দেখাচ্ছে দেখুন</a>
+        </p>
+        {problem && <p class="alert" role="alert">{problem}</p>}
+        {done && <p class="notice" role="status">সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।</p>}
+        <KitForm kit={kit} typed={typed} errors={errors} />
+        {!kit.active && (
+          <details class="card">
+            <summary>কিটটি মুছে ফেলুন</summary>
+            <form method="post">
+              <p class="muted">
+                মুছে ফেললে লেখা আর ছবি ফেরত আনা যাবে না। আগের অর্ডারগুলো ঠিক থাকবে। শুধু না দেখাতে চাইলে লুকিয়ে রাখাই যথেষ্ট।
+              </p>
+              <input type="hidden" name="version" value={kit.version} />
+              <input type="hidden" name="do" value="delete" />
+              <label class="check"><input type="checkbox" name="confirm" value="yes" required /> {kit.code} মুছে ফেলতে চাই</label>
+              <div class="actions"><button class="btn btn--outline">মুছে ফেলুন</button></div>
+            </form>
+          </details>
+        )}
+      </>
+    )
+  }
+</Admin>

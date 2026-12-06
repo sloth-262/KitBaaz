@@ -15,12 +15,14 @@ interface Props {
   title?: string;
   description?: string;
   noindex?: boolean; // keep the page out of Google (e.g. thank-you page)
+  image?: string; // address of the picture shown when the page is shared on Facebook or WhatsApp
 }
 
 const {
   title,
   description = `${site.name}: ${site.tagline}। শেখার জন্য রোবট ও STEM কিট, এখন বাংলাদেশে প্রি-অর্ডারে।`,
   noindex = false,
+  image,
 } = Astro.props;
 
 const fullTitle = title ? `${title} | ${site.name}` : `${site.name} | ${site.tagline}`;
@@ -38,6 +40,7 @@ const fullTitle = title ? `${title} | ${site.name}` : `${site.name} | ${site.tag
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="bn_BD" />
+    {image && <meta property="og:image" content={new URL(image, Astro.url.origin).href} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{fullTitle}</title>
   </head>

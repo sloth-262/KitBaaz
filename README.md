@@ -9,20 +9,22 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | Command | What it does |
 |---|---|
 | `npm install` | Install dependencies |
+| `npm run db:local` | Make or update the local copy of the kit database. Run it once before `npm run dev`, and again when `migrations/` has new files |
 | `npm run dev` | Start the local site at http://localhost:4321 |
 | `npm run build` | Build the site into `dist/` |
 | `npm run check` | Type-check the project |
 | `npm run fake-sheet` | Pretend Sheet with sample orders, to try the admin page locally |
 | `npm run test:apps-script` | Test the order sheet script |
-| `npm run deploy` | Build and publish to Cloudflare (needs `npx wrangler login` first) |
+| `npm run deploy` | Build, update the live database if `migrations/` has new files, and publish to Cloudflare (needs `npx wrangler login` first) |
 
 ## Where things are
 
 | What | File |
 |---|---|
 | Contact details, advance %, delivery days, pre-orders on/off | Admin page > সেটিংস (Google Sheet, Settings tab). `src/data/site.ts` has the first-time values |
-| Kits, box contents | `src/data/products.ts` |
-| Prices, payment details | Admin page > দাম and সেটিংস (Google Sheet, Prices and Settings tabs), read by `src/lib/site-data.ts` |
+| Kits: text, photos, shown or hidden | Admin page > কিট (database and photo storage: `src/lib/kits.ts`, `src/lib/photos.ts`) |
+| Series names, kit rules, test price | `src/data/products.ts` |
+| Prices, payment details | Admin page > কিট and সেটিংস (Google Sheet, Prices and Settings tabs), read by `src/lib/site-data.ts` |
 | Landing page | `src/pages/index.astro` |
 | Kit pages | `src/pages/kits/[slug].astro` |
 | Pre-order form | `src/pages/order.astro` |
@@ -33,7 +35,7 @@ Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
 | Order rules (phone check, totals) | `src/lib/order.ts` |
 | Bangla QR (reads Shakil's QR, adds amount and order number) | `src/lib/bangla-qr.ts` |
 | Order tracking page | `src/pages/track.astro`, `src/lib/track.ts`, `src/lib/couriers.ts` |
-| Admin page: login, orders, prices, settings | `src/pages/admin/`, `src/lib/admin-auth.ts`, `src/lib/admin-orders.ts`, `src/lib/admin-shop.ts` |
+| Admin page | `src/pages/admin/`, and `src/lib/admin-*.ts` for login, orders, prices and settings, kits |
 | Order sheet script + setup guide | `apps-script/` |
 | Shared layout, fonts | `src/layouts/Base.astro` |
 | Colours and base styles | `src/styles/global.css` |
@@ -50,7 +52,7 @@ Shakil manages orders at `/admin`: what is waiting today, search, the next step 
 WhatsApp message, courier booking and all details. Orders stay in the Google Sheet; the admin page
 reads and changes them there, so both can be used.
 
-**দাম** changes kit prices and **সেটিংস** the pre-order switch, advance %, delivery days, contact details,
+**কিট** changes kit prices and **সেটিংস** the pre-order switch, advance %, delivery days, contact details,
 payment numbers, alert email and courier. These are kept in the Sheet too, and show on the website within a few
 minutes. Changing payment numbers or the alert email asks for the admin password again, and the old values and the
 new ones are emailed to the old and new alert email and to the Sheet's owner. (Changes typed directly in the Sheet
@@ -78,6 +80,21 @@ After 5 wrong passwords, sign-in is closed for 15 minutes. Signing in lasts 7 da
 
 Locally, `ADMIN_PASSWORD` alone is enough. **If `.dev.vars` has the live Sheet's address, the local admin page
 changes real orders.** To practise, run `npm run fake-sheet` and use the address and secret shown in `.dev.vars.example`.
+
+### Kits and photos
+
+Kits are added, changed, hidden and deleted at `/admin/kits/`. Their text is in a Cloudflare D1 database called
+`kitbaaz` (binding `DB`), their photos in Cloudflare KV (binding `KIT_PHOTOS`), and their prices in the Google
+Sheet, matched by model code. All of it fits in Cloudflare's free plan. The public pages use a copy kept in KV
+(`src/lib/site-data.ts`), so they stay fast and keep working if the Sheet or the database is down.
+
+`migrations/` has the table and the first 43 kits. Those files run once: changing them later does nothing. To
+change the table, add a new file (`npx wrangler d1 migrations create kitbaaz <name>`).
+
+- Undo a mistake: D1 can go back to any minute of the last 7 days, see `npx wrangler d1 time-travel --help`.
+- Save a copy: `npx wrangler d1 export kitbaaz --remote --output kits.sql`. Photos are not in it.
+
+Use only photos KitBaaz took itself or has written permission for, ACEBOTT's included.
 
 ### Online payment (SSLCommerz)
 

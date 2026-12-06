@@ -1,9 +1,11 @@
 ---
-// Kit prices. The Sheet's Prices tab holds them.
+// All kits, hidden ones too, with their prices. The kits are in the database,
+// the prices in the Sheet's Prices tab.
 import Admin from '../../../layouts/Admin.astro';
 import { loadProblem } from '../../../lib/admin-orders';
 import { loadPrices, savePrices, type SaveResult } from '../../../lib/admin-shop';
-import { productsInSeries, SERIES, TEST_PRICE } from '../../../data/products';
+import { readKits } from '../../../lib/kits';
+import { inSeries, SERIES, TEST_PRICE, TEST_PRICE_KIT, type Product } from '../../../data/products';
 import { site } from '../../../data/site';
 import { formatTk, toBnDigits } from '../../../lib/bn';
 
@@ -12,12 +14,22 @@ export const prerender = false;
 let problem = '';
 let errors: Record<string, string> = {};
 let typed: FormData | null = null;
+let kits: Product[] = [];
+let prices: Record<string, string> | null = null;
+let failed = '';
 
-if (Astro.request.method === 'POST') {
+try {
+  kits = await readKits();
+} catch (err) {
+  console.error('Admin: could not read kits', err);
+  failed = 'কিটের তালিকা আনা যায়নি। একটু পরে পাতাটি রিফ্রেশ করুন।';
+}
+
+if (!failed && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   let result: SaveResult;
   try {
-    result = await savePrices(form);
+    result = await savePrices(form, kits);
   } catch (err) {
     console.error('Admin: prices not saved', err);
     result = { ok: false, message: 'উত্তর আসেনি। সেভ হয়েছে কিনা নিচে দেখে নিন, না হলে আবার করুন।', fields: {} };
@@ -28,113 +40,174 @@ if (Astro.request.method === 'POST') {
   if (Object.keys(errors).length) typed = form;
 }
 
-let prices: Record<string, string> | null = null;
-let failed = '';
-try {
-  prices = await loadPrices();
-} catch (err) {
-  console.error('Admin: could not read prices', err);
-  failed = loadProblem(err);
-  Astro.response.status = 502;
+if (!failed) {
+  try {
+    prices = await loadPrices(kits);
+  } catch (err) {
+    console.error('Admin: could not read prices', err);
+    failed = `${loadProblem(err)} তাই দাম দেখানো যাচ্ছে না, তবে কিটের লেখা আর ছবি বদলাতে পারবেন।`;
+  }
 }
+if (failed) Astro.response.status = 502;
 
-const doneText = Astro.request.method === 'GET' ? Astro.url.searchParams.get('done') : null;
-const done = doneText && /^\d{1,3}$/.test(doneText) ? Number(doneText) : null;
-const groups = SERIES.map((s) => ({ ...s, kits: productsInSeries(s.id) })).filter((g) => g.kits.length);
+const query = (key: string, ok: RegExp) => {
+  const v = Astro.request.method === 'GET' ? Astro.url.searchParams.get(key) : null;
+  return v && ok.test(v) ? v : null;
+};
+const done = query('done', /^\d{1,3}$/);
+const added = query('added', /^[A-Z0-9-]{3,12}$/);
+const deleted = query('deleted', /^[A-Z0-9-]{3,12}$/);
+
+const groups = SERIES.map((s) => ({ ...s, kits: inSeries(kits, s.id) })).filter((g) => g.kits.length);
 const value = (code: string) => {
   const t = typed?.get(`price-${code}`);
   return typeof t === 'string' ? t : (prices?.[code] ?? '');
 };
 // What customers see now for the saved price.
-const shown = (code: string, allowTestPrice?: boolean) => {
+const shown = (code: string) => {
   const p = prices?.[code] ?? '';
   if (/^[1-9]\d*$/.test(p)) return formatTk(Number(p));
   if (p) return `"${p}" পড়া যাচ্ছে না`;
-  return allowTestPrice && site.testPrices ? `পরীক্ষামূলক দাম ${formatTk(TEST_PRICE)}` : 'দাম শীঘ্রই';
+  return code === TEST_PRICE_KIT && site.testPrices ? `পরীক্ষামূলক দাম ${formatTk(TEST_PRICE)}` : 'দাম শীঘ্রই';
 };
 ---
 
-<Admin title="কিটের দাম" section="kits">
-  <h1>কিটের দাম</h1>
+<Admin title="কিট ও দাম" section="kits">
+  <div class="head">
+    <h1>কিট ও দাম</h1>
+    <a class="btn btn--outline" href="/admin/kits/new/">+ নতুন কিট</a>
+  </div>
   <p class="muted">
-    পুরো দাম টাকায় লিখুন। খালি রাখলে ওয়েবসাইটে "দাম শীঘ্রই" দেখাবে আর কিটটি অর্ডার করা যাবে না। নতুন দাম শুধু নতুন অর্ডারে
-    খাটবে।
+    লেখা বা ছবি বদলাতে কিটের নামে চাপুন। ডান পাশের ঘরে পুরো দাম টাকায় লিখুন। খালি রাখলে ওয়েবসাইটে "দাম শীঘ্রই" দেখাবে আর কিটটি
+    অর্ডার করা যাবে না। নতুন দাম শুধু নতুন অর্ডারে খাটবে।
   </p>
   {failed && <p class="alert" role="alert">{failed}</p>}
   {problem && <p class="alert" role="alert">{problem}</p>}
   {
-    done !== null && (
+    done && (
       <p class="notice" role="status">
-        {done ? `${toBnDigits(done)}টি দাম সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।` : 'কোনো দাম বদলানো হয়নি।'}
+        {Number(done) ? `${toBnDigits(done)}টি দাম সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।` : 'কোনো দাম বদলানো হয়নি।'}
       </p>
     )
   }
-  {
-    prices && (
-      <form method="post">
-        {groups.map((g) => (
-          <section class="card">
-            <h2>{g.nameBn}</h2>
-            <ul class="prices">
-              {g.kits.map((k) => (
-                <li>
-                  <label for={`p-${k.code}`}>
-                    {k.nameBn}
+  {added && <p class="notice" role="status">{added} যোগ হয়েছে। এখন নিচে এর দাম লিখে সেভ করুন।</p>}
+  {deleted && <p class="notice" role="status">{deleted} মুছে ফেলা হয়েছে।</p>}
+  <form method="post">
+    {
+      groups.map((g) => (
+        <section class="card">
+          <h2>{g.nameBn}</h2>
+          <ul class="kits">
+            {g.kits.map((k) => (
+              <li class:list={[{ 'is-new': k.code === added }]}>
+                <a href={`/admin/kits/${k.code}/`}>
+                  {k.photo ? (
+                    <img src={`/photos/${k.photo}-s.jpg`} alt="" width="60" height="40" loading="lazy" />
+                  ) : (
+                    <span class="no-photo">ছবি নেই</span>
+                  )}
+                  <span>
+                    <strong>{k.nameBn}</strong>
                     <span class="muted">
-                      {k.code} · এখন: {shown(k.code, k.allowTestPrice)}
+                      {k.code}
+                      {prices && ` · এখন: ${shown(k.code)}`}
                     </span>
-                  </label>
+                    {!k.active && <span class="badge" data-status="Cancelled">লুকানো</span>}
+                  </span>
+                </a>
+                {prices && (
                   <div>
-                    <input type="hidden" name={`was-${k.code}`} value={prices![k.code] ?? ''} />
+                    <input type="hidden" name={`was-${k.code}`} value={prices[k.code] ?? ''} />
                     <input
                       id={`p-${k.code}`}
                       name={`price-${k.code}`}
                       type="text"
                       inputmode="numeric"
                       autocomplete="off"
+                      aria-label={`${k.nameBn}, দাম (টাকা)`}
                       value={value(k.code)}
+                      autofocus={k.code === added}
                       aria-invalid={errors[k.code] ? 'true' : undefined}
                     />
                     {errors[k.code] && <p class="field__error">{errors[k.code]}</p>}
                   </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))
+    }
+    {
+      prices && (
         <div class="savebar">
           <button class="btn btn--primary btn--block">দাম সেভ করুন</button>
         </div>
-      </form>
-    )
-  }
+      )
+    }
+  </form>
 </Admin>
 
 <style>
-  .prices {
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 8px;
+  }
+  .head h1 {
+    margin: 0;
+  }
+  .kits {
     list-style: none;
     margin: 0;
     padding: 0;
   }
-  .prices li {
+  .kits li {
     display: grid;
-    grid-template-columns: 1fr 112px;
+    grid-template-columns: 1fr 96px;
     gap: 12px;
     align-items: center;
     padding: 10px 0;
     border-top: 1px solid var(--line);
   }
-  .prices label {
+  .kits .is-new {
+    background: #e5f4ea;
+  }
+  .kits input {
+    scroll-margin: 40vh; /* a new kit's price box opens mid-screen, not under the save button */
+  }
+  .kits a {
+    display: grid;
+    grid-template-columns: 60px 1fr;
+    gap: 10px;
+    align-items: center;
+    color: inherit;
+    text-decoration: none;
     line-height: 1.45;
   }
-  .prices label span {
-    display: block;
-    font-weight: 400;
+  .kits a:hover strong {
+    color: var(--brand);
   }
-  .savebar {
-    position: sticky;
-    bottom: 0;
-    padding: 12px 0;
+  .kits a strong,
+  .kits a .muted {
+    display: block;
+  }
+  .kits img,
+  .no-photo {
+    width: 60px;
+    height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+  }
+  .no-photo {
+    display: grid;
+    place-items: center;
+    font-size: 0.7rem;
+    color: var(--ink-soft);
     background: var(--bg-soft);
   }
 </style>

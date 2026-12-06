@@ -1,7 +1,10 @@
 ---
 import { site } from '../data/site';
 import { policy, policyPages } from '../data/policy';
+import { getKits } from '../lib/site-data';
 const year = new Date().getFullYear();
+// Once real photos are in, the kits without one still say so on their own picture.
+const noPhotos = (await getKits()).every((k) => !k.photo);
 ---
 
 <footer class="site-footer">
@@ -14,9 +17,11 @@ const year = new Date().getFullYear();
         </nav>
       )
     }
-    <p class="site-footer__note">
-      ওয়েবসাইটের ছবিগুলো প্রতীকী। আসল কিটের ছবি শীঘ্রই যোগ করা হবে।
-    </p>
+    {
+      noPhotos && (
+        <p class="site-footer__note">ওয়েবসাইটের ছবিগুলো প্রতীকী। আসল কিটের ছবি শীঘ্রই যোগ করা হবে।</p>
+      )
+    }
     <p class="site-footer__note">© {year} {site.name}</p>
   </div>
 </footer>

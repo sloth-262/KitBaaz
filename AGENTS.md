@@ -6,6 +6,8 @@ When starting the dev server, use background mode:
 astro dev --background
 ```
 
+The kits are in a local copy of the database. Run `npm run db:local` before the first start, and again when `migrations/` has new files; without it the site shows no kits.
+
 Manage the background server with `astro dev stop`, `astro dev status`, and `astro dev logs`.
 
 ## Documentation

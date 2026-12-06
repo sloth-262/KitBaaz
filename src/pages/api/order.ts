@@ -6,8 +6,8 @@
 
 import type { APIRoute } from 'astro';
 import { TURNSTILE_SECRET_KEY } from 'astro:env/server';
-import { findOrderable, orderableProducts } from '../../data/products';
-import { getPrices, getShop, availablePayments } from '../../lib/site-data';
+import { orderableProducts } from '../../data/products';
+import { getKits, getPrices, getShop, availablePayments } from '../../lib/site-data';
 import { validateOrder, orderTotals, type FieldErrors } from '../../lib/order';
 import { claimKey } from '../../lib/claim-key';
 import { postToSheet, sheetConfigured, linkSecret, NotConfiguredError } from '../../lib/sheet';
@@ -64,14 +64,15 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const shop = await getShop();
   if (!shop.preorderOpen) return fail(409, 'closed');
 
-  const prices = await getPrices(); // from the Sheet's Prices tab, never from the form
-  const { input, errors } = validateOrder(raw, orderableProducts(prices).map((p) => p.slug));
+  // Kits and prices come from here, never from the form.
+  const kits = orderableProducts(await getKits(), await getPrices());
+  const { input, errors } = validateOrder(raw, kits.map((k) => k.slug));
   if (Object.keys(errors).length > 0) return fail(422, 'invalid', errors, input.kit);
   if (!(await availablePayments()).includes(input.payment)) {
     return fail(422, 'invalid', { payment: 'এই মাধ্যমটি এখন চালু নেই। অন্য একটি মাধ্যম বেছে নিন।' }, input.kit);
   }
 
-  const kit = findOrderable(prices, input.kit)!;
+  const kit = kits.find((k) => k.slug === input.kit)!;
   const totals = orderTotals(kit.price, input.quantity, shop.advancePercent);
 
   const order = {

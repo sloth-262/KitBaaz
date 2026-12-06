@@ -200,3 +200,15 @@ summary {
 .badge--test {
   margin-left: 6px;
 }
+
+/* Keeps the save button in reach on long forms. */
+.savebar {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0;
+  background: var(--bg-soft);
+}
+.admin input[type='file'] {
+  width: 100%;
+  font: inherit;
+}

@@ -1,7 +1,7 @@
 ---
-// A kit's photo, or the placeholder until one is added. To add a photo (only
-// once Shakil has written permission from ACEBOTT): put it in public/kits/
-// and set `image: '/kits/<slug>.jpg'` on the kit in src/data/products.ts.
+// A kit's photo, or the placeholder until one is added on the admin page. Every
+// photo has two sizes (src/lib/photos.ts). Cards always use the small one, so the
+// home page stays light on mobile data; the kit page uses the one that fits.
 import Placeholder from './Placeholder.astro';
 import type { Product } from '../data/products';
 
@@ -13,13 +13,15 @@ const { kit, eager = false } = Astro.props;
 ---
 
 {
-  kit.image ? (
+  kit.photo ? (
     <img
       class="kit-image"
-      src={kit.image}
+      src={`/photos/${kit.photo}-s.jpg`}
+      srcset={eager ? `/photos/${kit.photo}-s.jpg 720w, /photos/${kit.photo}.jpg 1200w` : undefined}
+      sizes={eager ? '(min-width: 1080px) 520px, (min-width: 720px) 50vw, 92vw' : undefined}
       alt={kit.nameBn}
-      width="800"
-      height="533"
+      width="1200"
+      height="800"
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
     />

@@ -10,9 +10,22 @@
 		"directory": "./dist",
 		"binding": "ASSETS"
 	},
-	// Last copy of the prices and payment details read from the Google Sheet,
-	// so pages load fast and keep working if the Sheet is slow. Created on deploy.
-	"kv_namespaces": [{ "binding": "SITE_CACHE" }],
+	"kv_namespaces": [
+		// Last copy of the kits, prices and settings, so pages load fast and keep
+		// working if the Google Sheet or the database is slow. Created on deploy.
+		{ "binding": "SITE_CACHE" },
+		// Kit photos uploaded on the admin page (src/lib/photos.ts). Created on deploy.
+		{ "binding": "KIT_PHOTOS" }
+	],
+	// The kit catalogue (src/lib/kits.ts). Its table and first kits: migrations/.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "kitbaaz",
+			"database_id": "1f501607-bf78-431b-a431-270e46dc9705",
+			"migrations_dir": "migrations"
+		}
+	],
 	"observability": {
 		"enabled": true
 	}

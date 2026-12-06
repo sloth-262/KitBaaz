@@ -3,19 +3,19 @@ import Base from '../layouts/Base.astro';
 import Placeholder from '../components/Placeholder.astro';
 import KitImage from '../components/KitImage.astro';
 import { whatsappLink, messengerLink } from '../data/site';
-import { activeProducts, findOrderable, productsInSeries, SERIES } from '../data/products';
-import { getPrices, getShop } from '../lib/site-data';
+import { inSeries, withPrice, SERIES } from '../data/products';
+import { getKits, getPrices, getShop } from '../lib/site-data';
 import { toBnDigits, formatTk } from '../lib/bn';
 
-// Rendered on each visit, so prices and settings follow the Sheet.
+// Rendered on each visit, so kits, prices and settings follow the admin page.
 export const prerender = false;
 const prices = await getPrices();
 const shop = await getShop();
 
 const advance = toBnDigits(shop.advancePercent);
 const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
-const kits = activeProducts();
-const groups = SERIES.map((s) => ({ ...s, kits: productsInSeries(s.id) })).filter((g) => g.kits.length > 0);
+const kits = await getKits();
+const groups = SERIES.map((s) => ({ ...s, kits: inSeries(kits, s.id) })).filter((g) => g.kits.length > 0);
 const wa = whatsappLink(shop, 'আসসালামু আলাইকুম, KitBaaz-এর কিট সম্পর্কে জানতে চাই।');
 const messenger = messengerLink(shop);
 
@@ -72,7 +72,7 @@ const trust = [
             <p class="series__lead">{g.leadBn}</p>
             <div class="grid grid--3">
               {g.kits.map((kit) => {
-                const orderable = findOrderable(prices, kit.slug);
+                const orderable = withPrice(kit, prices);
                 return (
                   <article class="card kit">
                     <KitImage kit={kit} />

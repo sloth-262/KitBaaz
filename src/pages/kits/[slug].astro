@@ -1,23 +1,29 @@
 ---
-// One page per kit, from src/data/products.ts. Rendered on each visit so the
-// price follows the Sheet's Prices tab.
+// One page per kit. Rendered on each visit, so it follows the admin page.
+// /kits/<slug>/?preview shows a signed-in admin the kit as it is saved right now,
+// hidden ones too.
 import Base from '../../layouts/Base.astro';
 import KitImage from '../../components/KitImage.astro';
 import TestPriceNote from '../../components/TestPriceNote.astro';
-import { activeProducts, advanceAmount, findOrderable } from '../../data/products';
+import { advanceAmount, withPrice } from '../../data/products';
 import { whatsappLink, paymentLabelsBn } from '../../data/site';
-import { getPrices, getShop, availablePayments } from '../../lib/site-data';
+import { getKits, getPrices, getShop, availablePayments } from '../../lib/site-data';
+import { readKit } from '../../lib/kits';
+import { currentAdmin } from '../../lib/admin-auth';
 import { toBnDigits, formatTk } from '../../lib/bn';
 
 export const prerender = false;
 
-const kit = activeProducts().find((k) => k.slug === Astro.params.slug);
+const { slug = '' } = Astro.params;
+const preview = Astro.url.searchParams.has('preview') && Boolean(await currentAdmin(Astro.cookies));
+if (preview) Astro.response.headers.set('cache-control', 'private, no-store');
+const kit = preview ? await readKit(slug) : (await getKits()).find((k) => k.slug === slug);
 if (!kit) return Astro.rewrite('/404');
 
 const shop = await getShop();
 const advancePct = toBnDigits(shop.advancePercent);
 const days = `${toBnDigits(shop.deliveryDays.min)}–${toBnDigits(shop.deliveryDays.max)}`;
-const orderable = findOrderable(await getPrices(), kit.slug); // includes the test price while site.testPrices is on
+const orderable = withPrice(kit, await getPrices()); // includes the test price while site.testPrices is on
 const price = orderable ? formatTk(orderable.price) : null;
 const advance = orderable ? formatTk(advanceAmount(orderable.price, shop.advancePercent)) : null;
 const orderHref = `/order/?kit=${kit.slug}`;
@@ -50,7 +56,19 @@ const faqs = [
 ];
 ---
 
-<Base title={kit.nameBn} description={`${kit.nameBn} (${kit.code}): ${kit.summaryBn}`}>
+<Base
+  title={kit.nameBn}
+  description={`${kit.nameBn} (${kit.code}): ${kit.summaryBn}`}
+  image={kit.photo ? `/photos/${kit.photo}.jpg` : undefined}
+>
+  {
+    preview && (
+      <p class="preview" role="note">
+        {kit.active ? 'প্রিভিউ: এখন যেভাবে সেভ করা আছে।' : 'প্রিভিউ: কিটটি লুকানো, শুধু আপনি দেখছেন।'}{' '}
+        <a href={`/admin/kits/${kit.code}/`}>বদলান</a>
+      </p>
+    )
+  }
   <div class="container">
     <nav class="crumbs" aria-label="অবস্থান">
       <a href="/">হোম</a> <span aria-hidden="true">›</span> <a href="/#kits">কিট</a>
@@ -126,12 +144,18 @@ const faqs = [
           )
         }
       </div>
-      <div class="card">
-        <h2>যা শিখবে</h2>
-        <ul class="list">
-          {kit.learnBn.map((item) => <li>{item}</li>)}
-        </ul>
-      </div>
+      {
+        kit.learnBn.length > 0 && (
+          <div class="card">
+            <h2>যা শিখবে</h2>
+            <ul class="list">
+              {kit.learnBn.map((item) => (
+                <li>{item}</li>
+              ))}
+            </ul>
+          </div>
+        )
+      }
       {
         kit.specsBn.length > 0 && (
           <div class="card">
@@ -180,6 +204,13 @@ const faqs = [
 </Base>
 
 <style>
+  .preview {
+    margin: 0;
+    padding: 8px 16px;
+    text-align: center;
+    background: #fff8c5;
+    border-bottom: 1px solid #c9a400;
+  }
   .crumbs {
     font-size: 0.9rem;
     color: var(--ink-soft);

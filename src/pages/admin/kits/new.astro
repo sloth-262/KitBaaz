@@ -1,0 +1,36 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import KitForm from '../../../components/KitForm.astro';
+import { saveKit, typedCode, type KitErrors, type KitResult } from '../../../lib/admin-kits';
+
+export const prerender = false;
+
+let problem = '';
+let errors: KitErrors = {};
+let typed: FormData | null = null;
+
+if (Astro.request.method === 'POST') {
+  typed = await Astro.request.formData();
+  let result: KitResult;
+  try {
+    result = await saveKit(typed, null);
+  } catch (err) {
+    console.error('Admin: kit not added', err);
+    result = { ok: false, message: 'কিটটি যোগ করা যায়নি। একটু পরে আবার চেষ্টা করুন।', errors: {} };
+  }
+  if (result.ok) {
+    const code = typedCode(typed); // on to its price, which is on the list
+    return Astro.redirect(`/admin/kits/?added=${code}#p-${code}`, 303);
+  }
+  problem = result.message;
+  errors = result.errors;
+}
+---
+
+<Admin title="নতুন কিট" section="kits">
+  <p><a href="/admin/kits/">← সব কিট</a></p>
+  <h1>নতুন কিট</h1>
+  <p class="muted">যোগ করার পর পরের পাতায় দাম লিখবেন।</p>
+  {problem && <p class="alert" role="alert">{problem}</p>}
+  <KitForm kit={null} typed={typed} errors={errors} />
+</Admin>

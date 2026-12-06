@@ -6,12 +6,12 @@ import { orderableProducts } from '../data/products';
 import { site, whatsappLink } from '../data/site';
 import { MAX_QUANTITY } from '../lib/order';
 import { toBnDigits, formatTk } from '../lib/bn';
-import { getPrices, getShop, availablePayments } from '../lib/site-data';
+import { getKits, getPrices, getShop, availablePayments } from '../lib/site-data';
 
-// Rendered on each visit, so the kit list, prices and terms follow the Sheet.
+// Rendered on each visit, so the kit list, prices and terms follow the admin page.
 export const prerender = false;
 const shop = await getShop();
-const kits = shop.preorderOpen ? orderableProducts(await getPrices()) : [];
+const kits = shop.preorderOpen ? orderableProducts(await getKits(), await getPrices()) : [];
 const payments = await availablePayments();
 const first = kits[0];
 const advancePct = toBnDigits(shop.advancePercent);

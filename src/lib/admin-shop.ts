@@ -6,6 +6,7 @@ import { sheetError } from './admin-orders';
 import { checkPassword } from './admin-auth';
 import { kitList, refreshSiteData } from './site-data';
 import { normalizePhone, toEnDigits } from './order';
+import type { Product } from '../data/products';
 
 export type SaveResult =
   | { ok: true; changed: number }
@@ -19,16 +20,16 @@ const BUSY = 'শিট এখন ব্যস্ত। এক মিনিট �
 /* ---------------- prices ---------------- */
 
 // What is typed in the Prices tab, by kit code. '' = price coming soon.
-export async function loadPrices(): Promise<Record<string, string>> {
-  const reply = await postToSheet({ action: 'adminPrices', kits: kitList() });
+export async function loadPrices(kits: Product[]): Promise<Record<string, string>> {
+  const reply = await postToSheet({ action: 'adminPrices', kits: kitList(kits) });
   if (!reply.ok || !reply.prices) throw sheetError(reply.error);
   return reply.prices as Record<string, string>;
 }
 
 // The form has price-CODE (typed) and was-CODE (what the page showed) for every
 // kit. Only the changed ones are sent.
-export async function savePrices(form: FormData): Promise<SaveResult> {
-  const changes = kitList().flatMap(({ code }) => {
+export async function savePrices(form: FormData, kits: Product[]): Promise<SaveResult> {
+  const changes = kits.flatMap(({ code }) => {
     const typed = form.get(`price-${code}`);
     const from = form.get(`was-${code}`);
     if (typeof typed !== 'string' || typeof from !== 'string') return [];
