@@ -7,7 +7,7 @@
 // deploy.
 export const policy = {
   confirmed: false,
-  updated: '2026-12-02', // date the wording last changed (YYYY-MM-DD)
+  updated: '2026-12-08', // date the wording last changed (YYYY-MM-DD)
 
   // Shown on /about when set.
   address: null as string | null, // business address, e.g. 'বাসা ১২, রোড ৫, ধানমন্ডি, ঢাকা'

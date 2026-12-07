@@ -19,7 +19,7 @@ export type Product = {
   ageMin: number | null; // null = not stated by the supplier
   photo: string | null; // id of the uploaded photo (src/lib/photos.ts); null = placeholder
   inTheBoxBn: string[]; // empty = not confirmed yet
-  learnBn: string[]; // what children do and learn with this kit; empty = section hidden
+  learnBn: string[]; // what people do and learn with this kit; empty = section hidden
   specsBn: string[]; // board, coding, tutorial facts; empty = section hidden
   active: boolean; // false hides the kit from the site
 };
