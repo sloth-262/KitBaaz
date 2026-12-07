@@ -44,10 +44,15 @@ export const site = {
     bkash: { labelBn: 'বিকাশ', howBn: 'Send Money' },
     nagad: { labelBn: 'নগদ', howBn: 'Send Money' },
     rocket: { labelBn: 'রকেট', howBn: 'Send Money' },
-    // Offered only once a valid "Bangla QR text" is in the Sheet (availablePayments).
+    // Offered only while banglaQr (below) is true and a valid "Bangla QR text" is
+    // in the Sheet (availablePayments).
     qr: { labelBn: 'বাংলা QR', howBn: 'যেকোনো ব্যাংক বা মোবাইল অ্যাপ দিয়ে স্ক্যান' },
     bank: { labelBn: 'ব্যাংক ট্রান্সফার', howBn: '' },
   },
+
+  // Shakil does not want Bangla QR for now. false: not offered to customers, not in
+  // the terms, and no field for it at /admin/settings/. true brings all of it back.
+  banglaQr: false,
 
   // While true, kits without a price use the test price (products.ts, TEST_PRICE)
   // on the live site too, with a "test price, don't send money" notice, and their

@@ -134,6 +134,8 @@ sells the first time it reads the Sheet, so you only fill in **Price (Tk)**.
 
 ### Bangla QR
 
+**Switched off for now** (`banglaQr` in `src/data/site.ts`): the website does not offer it, even with the setting filled in.
+
 With Bangla QR, a customer can pay the advance from **any** bank or mobile banking app (bKash,
 Nagad, Rocket, DBBL, City and others) by scanning one QR. You get a Bangla QR from your bank or from
 a bKash / Nagad **merchant** account. It has to be in the business's name, not a developer's.

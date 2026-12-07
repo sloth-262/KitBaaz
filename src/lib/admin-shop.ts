@@ -6,6 +6,7 @@ import { sheetError } from './admin-orders';
 import { checkPassword } from './admin-auth';
 import { kitList, refreshSiteData } from './site-data';
 import { normalizePhone, toEnDigits } from './order';
+import { site } from '../data/site';
 import type { Product } from '../data/products';
 
 export type SaveResult =
@@ -114,13 +115,17 @@ export const SETTING_GROUPS: SettingGroup[] = [
       { key: 'branch', label: 'শাখা', error: '১০০ অক্ষরের মধ্যে লিখুন।' },
       { key: 'routing', label: 'রাউটিং নম্বর', kind: 'number', error: 'রাউটিং নম্বর ৯ সংখ্যার।' },
       { key: 'cardNumber', label: 'কার্ড নম্বর (ঐচ্ছিক)', kind: 'number', hint: 'ওয়েবসাইটে সবাই দেখতে পাবেন', error: 'সঠিক কার্ড নম্বর লিখুন।' },
-      {
-        key: 'qr',
-        label: 'বাংলা QR-এর লেখা',
-        kind: 'long',
-        hint: 'আপনার বাংলা QR Google Lens দিয়ে স্ক্যান করে পুরো লেখাটি বসান (000201 দিয়ে শুরু)।',
-        error: 'এটি সঠিক বাংলা QR নয়, বা কিছু অক্ষর বাদ পড়েছে। পুরো লেখাটি আবার কপি করুন।',
-      },
+      ...(site.banglaQr
+        ? [
+            {
+              key: 'qr',
+              label: 'বাংলা QR-এর লেখা',
+              kind: 'long' as const,
+              hint: 'আপনার বাংলা QR Google Lens দিয়ে স্ক্যান করে পুরো লেখাটি বসান (000201 দিয়ে শুরু)।',
+              error: 'এটি সঠিক বাংলা QR নয়, বা কিছু অক্ষর বাদ পড়েছে। পুরো লেখাটি আবার কপি করুন।',
+            },
+          ]
+        : []),
     ],
   },
   {

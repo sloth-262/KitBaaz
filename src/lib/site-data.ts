@@ -79,7 +79,7 @@ export const kitList = (kits: Product[]) => kits.map((k) => ({ code: k.code, nam
 // them on and off in the Sheet's Settings tab:
 // - online: while SSLCommerz is set up
 // - bkash, nagad, rocket: while that wallet's number is filled in
-// - qr: while the "Bangla QR text" is a valid Bangla QR
+// - qr: while the "Bangla QR text" is a valid Bangla QR (and site.banglaQr is on)
 // - bank: while "Bank account number" is filled in
 // Without the Sheet's details (not reachable, no copy yet, local development),
 // or with none filled in, the wallets and bank are offered as before and the
@@ -89,7 +89,7 @@ export async function availablePayments(): Promise<PaymentMethod[]> {
   const filled = (v: string | null | undefined) => typeof v === 'string' && v.trim() !== '';
   const offered = PAYMENT_METHODS.filter((m) => {
     if (m === 'online') return sslcommerzConfigured();
-    if (m === 'qr') return parseBanglaQr(payments?.qr?.payload).qr !== null;
+    if (m === 'qr') return site.banglaQr && parseBanglaQr(payments?.qr?.payload).qr !== null;
     if (!payments) return true;
     return m === 'bank' ? filled(payments.bank?.accountNumber) : filled(payments[m]?.number);
   });

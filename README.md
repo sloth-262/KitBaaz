@@ -131,6 +131,11 @@ forgotten once recorded, after 2 hours with nothing paid, or after 24 hours if s
 Files: `src/lib/payment-attempts.ts`, `src/lib/payment-sweep.ts`. Runs show in the Worker's logs as
 "Payment safety net". To run it locally: open `http://localhost:4321/cdn-cgi/handler/scheduled`.
 
+### Bangla QR
+
+Switched off for now at Shakil's request: `banglaQr` in `src/data/site.ts` is `false`, so customers are not offered it and
+the admin page has no field for it. To bring it back, set it to `true`, deploy, and fill in the QR text at /admin > সেটিংস.
+
 ### Policy pages
 
 `/about/`, `/terms/`, `/refund/` and `/privacy/` (Bangla). Payment gateways and customers expect
