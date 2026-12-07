@@ -18,6 +18,7 @@ export type Product = {
   summaryBn: string;
   ageMin: number | null; // null = not stated by the supplier
   photo: string | null; // id of the uploaded photo (src/lib/photos.ts); null = placeholder
+  morePhotos: string[]; // ids of more photos, for the kit page; only used when there is a main photo
   inTheBoxBn: string[]; // empty = not confirmed yet
   learnBn: string[]; // what people do and learn with this kit; empty = section hidden
   specsBn: string[]; // board, coding, tutorial facts; empty = section hidden

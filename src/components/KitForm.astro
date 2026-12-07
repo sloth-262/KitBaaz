@@ -4,6 +4,8 @@
 import { KINDS, SERIES } from '../data/products';
 import { LIMITS, type KitErrors } from '../lib/admin-kits';
 import type { StoredKit } from '../lib/kits';
+import { MORE_PHOTOS } from '../lib/photos';
+import { toBnDigits } from '../lib/bn';
 
 interface Props {
   kit: StoredKit | null; // null = a new kit
@@ -86,6 +88,32 @@ const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: n
         </label>
       )
     }
+
+    <h3>আরও ছবি</h3>
+    {
+      kit && kit.morePhotos.length > 0 && (
+        <div class="more">
+          {kit.morePhotos.map((id, i) => (
+            <label class="check more__item">
+              <img src={`/photos/${id}-s.jpg`} alt={`ছবি ${toBnDigits(i + 2)}`} width="150" height="100" loading="lazy" />
+              <span><input type="checkbox" name="removeMore" value={id} /> সরিয়ে দিন</span>
+            </label>
+          ))}
+        </div>
+      )
+    }
+    <div class="field">
+      <label for="more-pick">আরও ছবি যোগ করুন</label>
+      <input id="more-pick" type="file" accept="image/jpeg,image/png,image/webp" multiple data-max={MORE_PHOTOS} data-many={`সর্বোচ্চ ${toBnDigits(MORE_PHOTOS)}টি ছবি রাখা যায়। কম করে বেছে নিন।`} aria-describedby="more-state more-hint" />
+      <input id="more-large" name="more" type="file" multiple hidden />
+      <input id="more-small" name="moreSmall" type="file" multiple hidden />
+      <div id="more-preview" class="more"></div>
+      <p id="more-state" class="photo-state" role="status"></p>
+      {errors.morePhotos && <p class="field__error">{errors.morePhotos}</p>}
+      <p id="more-hint" class="field__hint">
+        কিটের পাতায় প্রধান ছবির পরে দেখাবে। একসাথে কয়েকটি বেছে নেওয়া যায়, সর্বোচ্চ {toBnDigits(MORE_PHOTOS)}টি।
+      </p>
+    </div>
   </section>
 
   <section class="card">
@@ -172,6 +200,24 @@ const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: n
     border-radius: 10px;
     background: #fff;
   }
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .more__item {
+    display: grid;
+    gap: 4px;
+  }
+  .more :global(img) {
+    display: block;
+    width: 150px;
+    height: 100px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+  }
   .photo-state {
     margin: 0;
     font-weight: 600;
@@ -211,11 +257,33 @@ const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: n
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no JPEG'))), 'image/jpeg', quality),
     );
 
-  function attach(input: HTMLInputElement, blob: Blob, name: string) {
+  function attach(input: HTMLInputElement, blobs: Blob[], name: string) {
     const files = new DataTransfer();
-    files.items.add(new File([blob], name, { type: 'image/jpeg' }));
+    for (const blob of blobs) files.items.add(new File([blob], name, { type: 'image/jpeg' }));
     input.files = files.files;
   }
+
+  async function shrink(file: File) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const big = draw(img, img.naturalWidth, img.naturalHeight, 1200, 800);
+      const little = draw(big, 1200, 800, 720, 480);
+      const tiny = img.naturalWidth < 600 && img.naturalHeight < 400;
+      return { large: await jpeg(big, 0.85), small: await jpeg(little, 0.82), tiny };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Saving waits until every chosen photo is ready.
+  let busy = 0;
+  const working = (change: 1 | -1) => {
+    busy += change;
+    if (save) save.disabled = busy > 0;
+  };
 
   if (pick && large && small && preview && state && save) {
     const savedPhoto = preview.getAttribute('src');
@@ -228,21 +296,14 @@ const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: n
       const file = pick.files?.[0];
       if (!file) return;
 
-      save.disabled = true;
+      working(1);
       state.textContent = 'ছবি তৈরি হচ্ছে…';
-      const url = URL.createObjectURL(file);
       try {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        const big = draw(img, img.naturalWidth, img.naturalHeight, 1200, 800);
-        const little = draw(big, 1200, 800, 720, 480);
-        const [bigJpeg, littleJpeg] = [await jpeg(big, 0.85), await jpeg(little, 0.82)];
-        attach(large, bigJpeg, 'photo.jpg');
-        attach(small, littleJpeg, 'photo-small.jpg');
+        const { large: bigJpeg, small: littleJpeg, tiny } = await shrink(file);
+        attach(large, [bigJpeg], 'photo.jpg');
+        attach(small, [littleJpeg], 'photo-small.jpg');
         preview.src = URL.createObjectURL(littleJpeg);
         preview.hidden = false;
-        const tiny = img.naturalWidth < 600 && img.naturalHeight < 400;
         state.textContent = `${tiny ? 'ছবিটি ছোট, তাই ঝাপসা দেখাতে পারে। ' : ''}সেভ করলে এই ছবিটি ওয়েবসাইটে যাবে।`;
       } catch {
         large.value = '';
@@ -250,8 +311,51 @@ const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: n
         pick.value = '';
         state.textContent = 'এই ছবিটি খোলা যায়নি। একটি JPG বা PNG ছবি দিন।';
       } finally {
-        URL.revokeObjectURL(url);
-        save.disabled = false;
+        working(-1);
+      }
+    });
+  }
+
+  const morePick = $<HTMLInputElement>('more-pick');
+  const moreLarge = $<HTMLInputElement>('more-large');
+  const moreSmall = $<HTMLInputElement>('more-small');
+  const morePreview = $('more-preview');
+  const moreState = $('more-state');
+  if (morePick && moreLarge && moreSmall && morePreview && moreState) {
+    morePick.addEventListener('change', async () => {
+      moreLarge.value = '';
+      moreSmall.value = '';
+      morePreview.replaceChildren();
+      moreState.textContent = '';
+      const files = [...(morePick.files ?? [])];
+      if (!files.length) return;
+      if (files.length > Number(morePick.dataset.max)) {
+        morePick.value = '';
+        moreState.textContent = morePick.dataset.many ?? '';
+        return;
+      }
+
+      working(1);
+      moreState.textContent = 'ছবি তৈরি হচ্ছে…';
+      try {
+        const photos = [];
+        for (const file of files) photos.push(await shrink(file)); // one at a time: phones have little memory
+        attach(moreLarge, photos.map((p) => p.large), 'photo.jpg');
+        attach(moreSmall, photos.map((p) => p.small), 'photo-small.jpg');
+        for (const p of photos) {
+          const img = new Image();
+          img.src = URL.createObjectURL(p.small);
+          img.alt = '';
+          morePreview.append(img);
+        }
+        moreState.textContent = 'সেভ করলে এই ছবিগুলো ওয়েবসাইটে যাবে।';
+      } catch {
+        moreLarge.value = '';
+        moreSmall.value = '';
+        morePick.value = '';
+        moreState.textContent = 'কোনো একটি ছবি খোলা যায়নি। JPG বা PNG ছবি দিন।';
+      } finally {
+        working(-1);
       }
     });
   }

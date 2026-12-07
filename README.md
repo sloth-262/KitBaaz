@@ -83,10 +83,11 @@ changes real orders.** To practise, run `npm run fake-sheet` and use the address
 
 ### Kits and photos
 
-Kits are added, changed, hidden and deleted at `/admin/kits/`. Their text is in a Cloudflare D1 database called
-`kitbaaz` (binding `DB`), their photos in Cloudflare KV (binding `KIT_PHOTOS`), and their prices in the Google
-Sheet, matched by model code. All of it fits in Cloudflare's free plan. The public pages use a copy kept in KV
-(`src/lib/site-data.ts`), so they stay fast and keep working if the Sheet or the database is down.
+Kits are added, changed, hidden and deleted at `/admin/kits/`. A kit has one main photo, shown on cards, and up to 7
+more on its own page. Their text is in a Cloudflare D1 database called `kitbaaz` (binding `DB`), their photos in
+Cloudflare KV (binding `KIT_PHOTOS`), and their prices in the Google Sheet, matched by model code. All of it fits in
+Cloudflare's free plan. The public pages use a copy kept in KV (`src/lib/site-data.ts`), so they stay fast and keep
+working if the Sheet or the database is down.
 
 `migrations/` has the table and the first 43 kits. Those files run once: changing them later does nothing. To
 change the table, add a new file (`npx wrangler d1 migrations create kitbaaz <name>`).
@@ -145,5 +146,5 @@ kept out of Google, and are not linked from the footer. Set it to `true` and dep
 
 ## Rules
 
-- Placeholder images only. No ACEBOTT images, videos or slides until Shakil confirms written permission.
+- Kit photos: ACEBOTT's product photos may be used (Shakil confirmed their permission, December 2026). Not photos from customer reviews, nor videos or slides.
 - The site never holds money. Online payments are paid to Shakil's SSLCommerz store, and Bangla QR and send-money payments go straight to his accounts.

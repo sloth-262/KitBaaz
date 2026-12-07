@@ -7,26 +7,29 @@ import type { Product } from '../data/products';
 
 interface Props {
   kit: Product;
+  photo?: string | null; // another photo of the kit than its main one
+  alt?: string;
+  full?: boolean; // true on the kit page, false on cards
   eager?: boolean; // true for the main photo at the top of a page
 }
-const { kit, eager = false } = Astro.props;
+const { kit, photo = kit.photo, alt = kit.nameBn, full = false, eager = false } = Astro.props;
 ---
 
 {
-  kit.photo ? (
+  photo ? (
     <img
       class="kit-image"
-      src={`/photos/${kit.photo}-s.jpg`}
-      srcset={eager ? `/photos/${kit.photo}-s.jpg 720w, /photos/${kit.photo}.jpg 1200w` : undefined}
-      sizes={eager ? '(min-width: 1080px) 520px, (min-width: 720px) 50vw, 92vw' : undefined}
-      alt={kit.nameBn}
+      src={`/photos/${photo}-s.jpg`}
+      srcset={full ? `/photos/${photo}-s.jpg 720w, /photos/${photo}.jpg 1200w` : undefined}
+      sizes={full ? '(min-width: 1080px) 520px, (min-width: 720px) 50vw, 92vw' : undefined}
+      alt={alt}
       width="1200"
       height="800"
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
     />
   ) : (
-    <Placeholder label={eager ? 'প্রতীকী ছবি' : 'ছবি শীঘ্রই'} />
+    <Placeholder label={full ? 'প্রতীকী ছবি' : 'ছবি শীঘ্রই'} />
   )
 }
 

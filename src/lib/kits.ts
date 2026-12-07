@@ -23,6 +23,7 @@ type Row = {
   specs_bn: string;
   box_bn: string;
   photo: string | null;
+  more_photos: string;
   visible: number;
   sort: number;
   version: number;
@@ -46,6 +47,7 @@ const fromRow = (r: Row): StoredKit => ({
   summaryBn: r.summary_bn,
   ageMin: r.age_min,
   photo: r.photo,
+  morePhotos: toLines(r.more_photos),
   inTheBoxBn: toLines(r.box_bn),
   learnBn: toLines(r.learn_bn),
   specsBn: toLines(r.specs_bn),
@@ -66,6 +68,7 @@ const toRow = (k: KitInput) => ({
   specs_bn: k.specsBn.join('\n'),
   box_bn: k.inTheBoxBn.join('\n'),
   photo: k.photo,
+  more_photos: k.morePhotos.join('\n'),
   visible: k.active ? 1 : 0,
 });
 
@@ -108,5 +111,5 @@ export async function deleteKit(code: string, version: number): Promise<boolean>
 }
 
 export async function photoInUse(photo: string): Promise<boolean> {
-  return (await env.DB.prepare('SELECT code FROM kits WHERE photo = ? LIMIT 1').bind(photo).first()) !== null;
+  return (await env.DB.prepare('SELECT code FROM kits WHERE photo = ?1 OR instr(more_photos, ?1) > 0 LIMIT 1').bind(photo).first()) !== null;
 }

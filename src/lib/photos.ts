@@ -16,9 +16,30 @@ const files = (id: string) => [`${id}.jpg`, `${id}-s.jpg`];
 
 const MAX_BYTES = 1_500_000;
 
-// The photo in a submitted form: null = none chosen, 'bad' = not what the admin page sends.
-export async function photoFromForm(form: FormData): Promise<{ large: ArrayBuffer; small: ArrayBuffer } | 'bad' | null> {
-  const [large, small] = [form.get('photo'), form.get('photoSmall')].map((f) => (f instanceof File && f.size > 0 ? f : null));
+// A kit's photos: the main one and this many more.
+export const MORE_PHOTOS = 7;
+
+export type PhotoUpload = { large: ArrayBuffer; small: ArrayBuffer };
+
+// The main photo in a submitted form: null = none chosen, 'bad' = not what the admin page sends.
+export const photoFromForm = (form: FormData) => readUpload(form.get('photo'), form.get('photoSmall'));
+
+// The photos added to the ones after it. 'many' = more than a kit can have.
+export async function morePhotosFromForm(form: FormData): Promise<PhotoUpload[] | 'bad' | 'many'> {
+  const [large, small] = [form.getAll('more'), form.getAll('moreSmall')];
+  if (large.length !== small.length) return 'bad';
+  if (large.length > MORE_PHOTOS) return 'many';
+  const uploads: PhotoUpload[] = [];
+  for (const [i, file] of large.entries()) {
+    const upload = await readUpload(file, small[i]);
+    if (upload === 'bad') return 'bad';
+    if (upload) uploads.push(upload); // an input with nothing chosen sends one empty file
+  }
+  return uploads;
+}
+
+async function readUpload(...files: (FormDataEntryValue | null)[]): Promise<PhotoUpload | 'bad' | null> {
+  const [large, small] = files.map((f) => (f instanceof File && f.size > 0 ? f : null));
   if (!large && !small) return null;
   if (!large || !small || large.size > MAX_BYTES || small.size > MAX_BYTES) return 'bad';
   const photo = { large: await large.arrayBuffer(), small: await small.arrayBuffer() };
@@ -30,7 +51,7 @@ function isJpeg(bytes: ArrayBuffer): boolean {
   return b.length > 100 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 }
 
-export async function storePhoto(photo: { large: ArrayBuffer; small: ArrayBuffer }): Promise<string> {
+export async function storePhoto(photo: PhotoUpload): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', photo.large));
   const id = [...hash.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
   const [large, small] = files(id);

@@ -3,9 +3,10 @@
 import { waitUntil } from 'cloudflare:workers';
 import { KINDS, SERIES } from '../data/products';
 import { deleteKit, insertKit, toLines, updateKit, type KitInput, type StoredKit } from './kits';
-import { photoFromForm, retirePhoto, storePhoto } from './photos';
+import { MORE_PHOTOS, morePhotosFromForm, photoFromForm, retirePhoto, storePhoto } from './photos';
 import { refreshSiteData } from './site-data';
 import { toEnDigits } from './order';
+import { toBnDigits } from './bn';
 
 export type KitErrors = Partial<Record<keyof KitInput, string>>;
 export type KitResult = { ok: true } | { ok: false; message: string; errors: KitErrors };
@@ -70,7 +71,8 @@ function kitFromForm(form: FormData, code: string): { kit: KitInput; errors: Kit
       specsBn: list('specsBn'),
       inTheBoxBn: list('inTheBoxBn'),
       active: raw('active') !== 'no',
-      photo: null, // set in saveKit
+      photo: null, // set in saveKit, like morePhotos
+      morePhotos: [],
     },
   };
 }
@@ -80,19 +82,31 @@ export async function saveKit(form: FormData, before: StoredKit | null): Promise
   const { kit, errors } = kitFromForm(form, before?.code ?? typedCode(form));
   const upload = await photoFromForm(form);
   if (upload === 'bad') errors.photo = 'ছবিটি নেওয়া যায়নি। আবার বেছে নিন।';
-  if (upload === 'bad' || Object.keys(errors).length) {
-    const again = upload && upload !== 'bad' ? ' ছবিটিও আবার বেছে নিতে হবে।' : '';
+  const added = await morePhotosFromForm(form);
+  const remove = form.getAll('removeMore');
+  const kept = (before?.morePhotos ?? []).filter((id) => !remove.includes(id));
+  if (added === 'bad') errors.morePhotos = 'ছবিগুলো নেওয়া যায়নি। আবার বেছে নিন।';
+  else if (added === 'many' || kept.length + added.length > MORE_PHOTOS) errors.morePhotos = `সর্বোচ্চ ${toBnDigits(MORE_PHOTOS)}টি ছবি রাখা যায়।`;
+  if (upload === 'bad' || typeof added === 'string' || Object.keys(errors).length) {
+    const again = (upload && upload !== 'bad') || added.length ? ' ছবিও আবার বেছে নিতে হবে।' : '';
     return failed(`কিছু তথ্য ঠিক নেই, তাই কিছুই সেভ হয়নি। লাল লেখাগুলো দেখুন।${again}`, errors);
   }
 
-  const oldPhoto = before?.photo ?? null;
-  kit.photo = upload ? await storePhoto(upload) : form.get('removePhoto') === 'yes' ? null : oldPhoto;
+  const old = before ? allPhotos(before) : [];
+  const main = upload ? await storePhoto(upload) : form.get('removePhoto') === 'yes' ? null : (before?.photo ?? null);
+  const more = [...kept];
+  for (const photo of added) more.push(await storePhoto(photo));
+  // Without a main photo, the first of the others takes its place.
+  const [first = null, ...rest] = [...new Set(main ? [main, ...more] : more)];
+  kit.photo = first;
+  kit.morePhotos = rest;
   let saved = false;
   try {
     saved = before ? await updateKit(kit, Number(form.get('version'))) : await insertKit(kit);
   } finally {
-    // The photo that is not needed: the old one, or the new one if nothing was saved.
-    if (kit.photo !== oldPhoto) dropPhoto(saved ? oldPhoto : kit.photo);
+    // The photos that are not needed: the old ones, or the new ones if nothing was saved.
+    const now = allPhotos(kit);
+    dropPhotos(saved ? old.filter((id) => !now.includes(id)) : now.filter((id) => !old.includes(id)));
   }
   if (!saved) return before ? failed(CHANGED) : failed('কিছুই সেভ হয়নি।', { code: `${kit.code} কোডের কিট আগে থেকেই আছে।` });
   refreshSiteData();
@@ -102,11 +116,13 @@ export async function saveKit(form: FormData, before: StoredKit | null): Promise
 export async function removeKit(form: FormData, kit: StoredKit): Promise<KitResult> {
   if (form.get('confirm') !== 'yes') return failed('মুছে ফেলার আগে ঘরটিতে টিক দিন।');
   if (!(await deleteKit(kit.code, Number(form.get('version'))))) return failed(CHANGED);
-  dropPhoto(kit.photo);
+  dropPhotos(allPhotos(kit));
   refreshSiteData();
   return { ok: true };
 }
 
-const dropPhoto = (id: string | null) => {
-  if (id) waitUntil(retirePhoto(id).catch((err) => console.error('Photo not removed', id, err)));
+const allPhotos = (kit: KitInput) => [...(kit.photo ? [kit.photo] : []), ...kit.morePhotos];
+
+const dropPhotos = (ids: string[]) => {
+  for (const id of ids) waitUntil(retirePhoto(id).catch((err) => console.error('Photo not removed', id, err)));
 };

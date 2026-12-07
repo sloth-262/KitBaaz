@@ -1,0 +1,102 @@
+---
+// All photos of a kit, on its page: swipe, or choose one of the small ones below.
+// Without JavaScript the strip can still be swiped or scrolled. A photo opens in
+// full when tapped, because some of them are lists of parts with small text.
+import KitImage from './KitImage.astro';
+import type { Product } from '../data/products';
+import { toBnDigits } from '../lib/bn';
+
+interface Props {
+  kit: Product;
+}
+const { kit } = Astro.props;
+const photos = kit.photo ? [kit.photo, ...kit.morePhotos] : [];
+---
+
+{
+  photos.length < 2 ? (
+    <KitImage kit={kit} full eager />
+  ) : (
+    <div class="gallery" data-gallery>
+      <div class="gallery__strip" tabindex="0" role="region" aria-label={`${kit.nameBn}: ছবি`}>
+        {photos.map((photo, i) => (
+          <a class="gallery__item" href={`/photos/${photo}.jpg`}>
+            <KitImage kit={kit} photo={photo} alt={`${kit.nameBn}, ছবি ${toBnDigits(i + 1)}: বড় করে দেখুন`} full eager={i === 0} />
+          </a>
+        ))}
+      </div>
+      <div class="gallery__thumbs">
+        {photos.map((photo, i) => (
+          <button type="button" aria-label={`ছবি ${toBnDigits(i + 1)}`} aria-current={i === 0 ? 'true' : undefined}>
+            <img src={`/photos/${photo}-s.jpg`} alt="" width="72" height="48" loading="lazy" decoding="async" />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+<style>
+  .gallery {
+    min-width: 0; /* so the strip scrolls instead of widening the page */
+  }
+  .gallery__strip {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    border-radius: var(--radius);
+  }
+  .gallery__strip::-webkit-scrollbar {
+    display: none;
+  }
+  .gallery__item {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+  }
+  .gallery__thumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .gallery__thumbs button {
+    flex: 1 1 56px; /* five fit next to each other on a phone */
+    max-width: 80px;
+    padding: 2px;
+    background: #fff;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .gallery__thumbs button[aria-current] {
+    border-color: var(--brand);
+  }
+  .gallery__thumbs img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 4px;
+  }
+</style>
+
+<script>
+  for (const gallery of document.querySelectorAll<HTMLElement>('[data-gallery]')) {
+    const strip = gallery.querySelector<HTMLElement>('.gallery__strip')!;
+    const thumbs = [...gallery.querySelectorAll<HTMLButtonElement>('.gallery__thumbs button')];
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    thumbs.forEach((thumb, i) =>
+      thumb.addEventListener('click', () =>
+        strip.scrollTo({ left: i * strip.clientWidth, behavior: calm.matches ? 'auto' : 'smooth' }),
+      ),
+    );
+    strip.addEventListener(
+      'scroll',
+      () => {
+        const now = Math.round(strip.scrollLeft / strip.clientWidth);
+        thumbs.forEach((thumb, i) => (i === now ? thumb.setAttribute('aria-current', 'true') : thumb.removeAttribute('aria-current')));
+      },
+      { passive: true },
+    );
+  }
+</script>

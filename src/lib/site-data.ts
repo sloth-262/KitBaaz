@@ -138,7 +138,10 @@ async function readSheet(kits: Product[]): Promise<Omit<SiteData, 'kits'>> {
 async function readKv(): Promise<Entry | null> {
   try {
     const e = await env.SITE_CACHE.get<Entry>(KEY, 'json');
-    return e && typeof e.at === 'number' && e.data ? e : null;
+    if (!e || typeof e.at !== 'number' || !e.data) return null;
+    // Copies stored before kits had more photos.
+    const kits = e.data.kits.map((k) => ({ ...k, morePhotos: k.morePhotos ?? [] }));
+    return { ...e, data: { ...e.data, kits } };
   } catch (err) {
     console.error('KV read failed', err);
     return null;

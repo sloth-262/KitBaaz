@@ -3,7 +3,7 @@
 // /kits/<slug>/?preview shows a signed-in admin the kit as it is saved right now,
 // hidden ones too.
 import Base from '../../layouts/Base.astro';
-import KitImage from '../../components/KitImage.astro';
+import KitGallery from '../../components/KitGallery.astro';
 import TestPriceNote from '../../components/TestPriceNote.astro';
 import { advanceAmount, withPrice } from '../../data/products';
 import { whatsappLink, paymentLabelsBn } from '../../data/site';
@@ -78,7 +78,7 @@ const faqs = [
 
   <section class="container product">
     <div class="product__media">
-      <KitImage kit={kit} eager />
+      <KitGallery kit={kit} />
     </div>
 
     <div class="product__info">
