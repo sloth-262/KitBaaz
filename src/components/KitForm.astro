@@ -35,7 +35,7 @@ const value = (key: string) => {
 const invalid = (key: keyof KitErrors) => (errors[key] ? 'true' : undefined);
 
 const LISTS: { key: 'learnBn' | 'specsBn' | 'inTheBoxBn'; label: string; rows: number; hint: string }[] = [
-  { key: 'learnBn', label: 'যা শিখবে', rows: 6, hint: 'প্রতি লাইনে একটি।' },
+  { key: 'learnBn', label: 'যা শিখবেন', rows: 6, hint: 'প্রতি লাইনে একটি।' },
   { key: 'specsBn', label: 'কিটের তথ্য', rows: 5, hint: 'প্রতি লাইনে একটি, যেমন বোর্ড, কোডিং, টিউটোরিয়াল।' },
   { key: 'inTheBoxBn', label: 'বক্সে যা থাকছে', rows: 6, hint: 'প্রতি লাইনে একটি। খালি রাখলে "শীঘ্রই যোগ করা হবে" দেখাবে।' },
 ];
