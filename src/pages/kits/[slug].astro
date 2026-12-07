@@ -130,23 +130,9 @@ const faqs = [
 
   <section class="section">
     <div class="container grid grid--2">
-      <div class="card">
-        <h2>বক্সে যা থাকছে</h2>
-        {
-          kit.inTheBoxBn.length ? (
-            <ul class="list">
-              {kit.inTheBoxBn.map((item) => (
-                <li>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <p class="muted">বক্সের সম্পূর্ণ তালিকা শীঘ্রই যোগ করা হবে।</p>
-          )
-        }
-      </div>
       {
         kit.learnBn.length > 0 && (
-          <div class="card">
+          <div class:list={['card', !kit.specsBn.length && 'wide']}>
             <h2>যা শিখবেন</h2>
             <ul class="list">
               {kit.learnBn.map((item) => (
@@ -158,7 +144,7 @@ const faqs = [
       }
       {
         kit.specsBn.length > 0 && (
-          <div class="card">
+          <div class:list={['card', !kit.learnBn.length && 'wide']}>
             <h2>কিটের তথ্য</h2>
             <ul class="list">
               {kit.specsBn.map((item) => (
@@ -168,6 +154,21 @@ const faqs = [
           </div>
         )
       }
+      {/* Last, because it can be long. */}
+      <div class="card wide">
+        <h2>বক্সে যা থাকছে</h2>
+        {
+          kit.inTheBoxBn.length ? (
+            <ul class:list={['list', kit.inTheBoxBn.length > 7 && 'list--columns']}>
+              {kit.inTheBoxBn.map((item) => (
+                <li>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p class="muted">বক্সের সম্পূর্ণ তালিকা শীঘ্রই যোগ করা হবে।</p>
+          )
+        }
+      </div>
     </div>
   </section>
 
@@ -288,9 +289,21 @@ const faqs = [
       grid-template-columns: 1fr 1fr;
     }
   }
+  .wide {
+    grid-column: 1 / -1;
+  }
   .list {
     margin: 0;
     padding-left: 1.2em;
+  }
+  @media (min-width: 720px) {
+    .list--columns {
+      columns: 2;
+      column-gap: 40px;
+    }
+    .list--columns li {
+      break-inside: avoid;
+    }
   }
   .muted {
     color: var(--ink-soft);
