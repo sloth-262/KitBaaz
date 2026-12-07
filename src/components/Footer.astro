@@ -22,7 +22,7 @@ const noPhotos = (await getKits()).every((k) => !k.photo);
         <p class="site-footer__note">ওয়েবসাইটের ছবিগুলো প্রতীকী। আসল কিটের ছবি শীঘ্রই যোগ করা হবে।</p>
       )
     }
-    <p class="site-footer__note">© {year} {site.name}</p>
+    <p class="site-footer__note">© {year} {site.name} · <a class="site-footer__admin" href="/admin/" rel="nofollow">অ্যাডমিন</a></p>
   </div>
 </footer>
 
@@ -46,5 +46,10 @@ const noPhotos = (await getKits()).every((k) => !k.photo);
     color: #a9bab7;
     font-size: 0.88rem;
     margin-bottom: 0.4em;
+  }
+  .site-footer__admin {
+    display: inline-block;
+    padding: 6px 4px; /* easier to tap on a phone */
+    color: inherit;
   }
 </style>
