@@ -14,7 +14,6 @@ export const policy = {
   tradeLicence: null as string | null, // trade licence number
 
   // Refund and cancellation (/refund).
-  lateGraceDays: 7, // days past the latest promised delivery day before the customer may cancel for a full refund
   damageReportHours: 48, // time after delivery to report a damaged, wrong or incomplete kit
   refundWorkingDays: 10, // refunds are sent within this many working days
 };
