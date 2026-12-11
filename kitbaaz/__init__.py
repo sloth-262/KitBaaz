@@ -62,6 +62,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     _add_checks(app)
     _add_commands(app)
 
+    @app.get('/healthz')
+    def health():
+        """For the host's health check: the database answers. Never asks the Sheet."""
+        from .db import db
+
+        db().execute('SELECT 1').fetchone()
+        return Response('ok', mimetype='text/plain', headers={'cache-control': 'no-store'})
+
     @app.errorhandler(404)
     def not_found(_err):
         return render_template('404.html'), 404
@@ -202,6 +210,33 @@ def _add_commands(app: Flask) -> None:
         from .payments import run_safety_net
 
         click.echo(json.dumps(run_safety_net()))
+
+    @app.cli.command('fetch-photos')
+    @click.argument('site', default='https://kitbaaz.kitbaaz.workers.dev')
+    def fetch_photos_command(site):
+        """Copy the photos the kits use, and this database does not have yet, from another
+        copy of the site (by default the old Cloudflare one)."""
+        import requests
+
+        from .db import db
+        from .kits import read_kits
+
+        ids = {p for k in read_kits() for p in ([k['photo']] if k['photo'] else []) + k['morePhotos']}
+        have = {row[0] for row in db().execute('SELECT file FROM photos WHERE expires_at IS NULL')}
+        wanted = sorted(f for i in ids for f in (f'{i}.jpg', f'{i}-s.jpg') if f not in have)
+        click.echo(f'{len(ids)} photos in use, {len(wanted)} files to fetch from {site}')
+        failed = 0
+        for file in wanted:
+            res = requests.get(f"{site.rstrip('/')}/photos/{file}", timeout=30)
+            if res.status_code != 200 or res.content[:3] != b'\xff\xd8\xff':
+                click.echo(f'  not found: {file} (HTTP {res.status_code})')
+                failed += 1
+                continue
+            db().execute(
+                'INSERT INTO photos (file, data) VALUES (?, ?) ON CONFLICT (file) DO UPDATE SET data = excluded.data, expires_at = NULL',
+                (file, res.content),
+            )
+        click.echo(f'Done: {len(wanted) - failed} fetched, {failed} missing.')
 
     @app.cli.command('import-photos')
     @click.argument('kv_json', type=click.Path(exists=True, dir_okay=False))

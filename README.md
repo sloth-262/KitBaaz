@@ -22,7 +22,8 @@ flask --app kitbaaz migrate
 | `flask --app kitbaaz migrate` | Make or update the database (`instance/kitbaaz.db`). Run again when `migrations/` has new files |
 | `flask --app kitbaaz run --debug` | The site on your computer, at http://127.0.0.1:5000 |
 | `python -m pytest` | Test the website |
-| `flask --app kitbaaz import-photos FILE` | Load kit photos exported from Cloudflare KV (see "Moving from Cloudflare") |
+| `flask --app kitbaaz fetch-photos` | Copy the kit photos this database is missing from the old Cloudflare site |
+| `flask --app kitbaaz import-photos FILE` | Load kit photos from a Cloudflare KV export |
 | `flask --app kitbaaz sweep-payments` | Run the online payment safety net once (it also runs by itself, see below) |
 | `npm run fake-sheet` | Pretend Sheet with sample orders, to try the admin page locally (needs Node.js) |
 | `npm run test:apps-script` | Test the order sheet script (needs Node.js) |
@@ -57,35 +58,39 @@ variables, or in a `.env` file next to `wsgi.py`. `.env` is never committed.
 
 Without `ORDER_WEBHOOK_URL`, local test orders get a `KB-DEV-XXXX` ID and are not saved anywhere.
 
-## Running it on a server
+## Running it on Render
 
-Any host that runs Python works (a small VPS, Render, Railway, PythonAnywhere, …). The site needs:
+The live site runs on [Render](https://render.com), set up by `render.yaml`. Every push to `main` deploys it.
 
-1. Python 3.11 or newer, and `pip install -r requirements.txt`.
-2. The secrets above as environment variables.
-3. A folder that is kept between restarts and deploys, for the database: set `DATABASE_PATH` to a file in it.
-   **Back this file up**: it holds the kits and their photos.
-4. `flask --app kitbaaz migrate` once, and after every deploy (it does nothing when there is nothing new).
-5. A start command: `gunicorn --workers 2 --threads 4 --bind 0.0.0.0:$PORT wsgi:app` on Linux
-   (`waitress-serve --port=8000 wsgi:app` on Windows).
-6. HTTPS in front of it (most hosts do this). The admin cookies only work over HTTPS. The site trusts the host's
-   `X-Forwarded-*` headers; set `TRUST_PROXY=0` if nothing is in front of it.
+- **Plan:** a paid web service (starter) with a 1 GB disk at `/var/data`. The database (`/var/data/kitbaaz.db`) holds
+  the kits and their photos, and only a disk keeps it between deploys. Free Render services have no disk and sleep.
+- **On start**, `flask --app kitbaaz migrate` runs, then gunicorn. Health check: `/healthz`.
+- **Secrets** are in the service's **Environment** page. Changing one restarts the site.
+- **Back up the database** now and then: in the service's **Shell**, run
+  `sqlite3 /var/data/kitbaaz.db ".backup /var/data/backup.db"`, or use Render's disk snapshots (kept for 7 days).
+- **Logs** (including "Payment safety net") are on the service's **Logs** page.
 
-Hosts that put the site to sleep when nobody visits also stop the payment safety net; use a scheduler there (below).
+### Setting it up the first time
 
-### Moving from Cloudflare
+1. In Render: **New > Blueprint**, connect the GitHub repository, and pick `main`. Render reads `render.yaml`.
+2. Fill in the secrets it asks for. `ORDER_WEBHOOK_URL`, `ORDER_WEBHOOK_SECRET` and the three `SSLCOMMERZ_` values are
+   the same as on Cloudflare (and in your local `.dev.vars`). `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are on the
+   Google Cloud **Clients** page. `ADMIN_PASSWORD` is the admin password.
+3. Once the first deploy is live, open the service's **Shell** and run once:
+   `flask --app kitbaaz fetch-photos`. It copies the kit photos from the old Cloudflare site, which must still be up.
+   (The kits themselves come with the code, in `migrations/0005_live_kits.sql`.)
+4. In Google Cloud, **Clients > (the web client) > Authorized redirect URIs**, add
+   `https://<the Render address>/admin/auth/callback`. Then sign in at `/admin` to check.
+5. Try an order. If SSLCommerz is set up, its callbacks follow the new address by themselves.
+6. When the custom domain is ready: add it under the service's **Settings > Custom Domains**, and add its
+   `/admin/auth/callback` in Google Cloud too.
 
-The Astro version kept the kits in Cloudflare D1 and the photos in Cloudflare KV. To bring the live ones over:
+### Other hosts
 
-```
-npx wrangler d1 export kitbaaz --remote --output kits.sql
-```
-
-Then, on a new database: run `flask --app kitbaaz migrate`, load the kit rows from `kits.sql` (only the `INSERT INTO
-kits` lines, after emptying the table), and load the photos with `flask --app kitbaaz import-photos FILE`, where FILE
-is a JSON list of `{"key": "<id>.jpg", "value": "<base64>"}`, one per file in the `KIT_PHOTOS` namespace.
-`.wrangler/kit-photos/kv.json` from December 2026 is in that form. After that, update the Google sign-in redirect
-address (below) and the Sheet's web app needs no change.
+Anything that runs Python 3.11+ works: `pip install -r requirements.txt`, set the secrets and `DATABASE_PATH` (on storage
+that survives restarts), run `flask --app kitbaaz migrate`, then `gunicorn wsgi:app`. The site trusts the host's
+`X-Forwarded-*` headers; set `TRUST_PROXY=0` if nothing is in front of it. Hosts that put the site to sleep also stop
+the payment safety net; use a scheduler there (see below).
 
 ### Admin page (/admin)
 
@@ -132,8 +137,7 @@ Google Sheet, matched by model code. The public pages use a copy kept in memory 
 `migrations/` has the tables and the first 43 kits. Those files run once: changing them later does nothing. To
 change a table, add a new numbered file.
 
-- Save a copy: copy the database file while the site is stopped, or use `sqlite3 kitbaaz.db ".backup copy.db"`
-  while it runs. Photos are in it.
+- Save a copy: see "Running it on Render" above. Photos are in the database too.
 
 Use only photos KitBaaz took itself or has written permission for, ACEBOTT's included.
 
@@ -184,9 +188,6 @@ it and the admin page has no field for it. To bring it back, set it to `True`, d
 them. The refund numbers, business address and trade licence are in `POLICY` in `kitbaaz/site.py`. Until
 Shakil confirms the wording, `confirmed` is `False`: the pages show a "draft" notice, are
 kept out of Google, and are not linked from the footer. Set it to `True` and deploy once he agrees.
-
-The privacy page still says the site runs on Cloudflare's servers (`kitbaaz/templates/policy/privacy.html`):
-change it when the new host is chosen.
 
 ## Rules
 

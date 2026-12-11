@@ -1,0 +1,48 @@
+# Render Blueprint for the KitBaaz website (https://render.com/docs/blueprint-spec).
+# In Render: New > Blueprint > this repository. It asks for the secrets marked sync: false.
+#
+# The kits and photos are in a SQLite file, so the service needs a persistent disk,
+# which needs a paid instance (starter). Without the disk, every deploy would start
+# with an empty database. A service with a disk runs as one instance, and each deploy
+# has a few seconds of downtime.
+services:
+  - type: web
+    name: kitbaaz
+    runtime: python
+    plan: starter
+    region: singapore # the closest Render region to Bangladesh
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    # The database is on the disk, which only the running service can reach, so the
+    # migrations run here rather than in a pre-deploy command.
+    startCommand: flask --app kitbaaz migrate && gunicorn --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /healthz
+    disk:
+      name: kitbaaz-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_PATH
+        value: /var/data/kitbaaz.db
+      # Google Apps Script web app (the Sheet) and its shared secret.
+      - key: ORDER_WEBHOOK_URL
+        sync: false
+      - key: ORDER_WEBHOOK_SECRET
+        sync: false
+      # SSLCommerz online payment. SSLCOMMERZ_SANDBOX: "true" for a sandbox store.
+      - key: SSLCOMMERZ_STORE_ID
+        sync: false
+      - key: SSLCOMMERZ_STORE_PASSWORD
+        sync: false
+      - key: SSLCOMMERZ_SANDBOX
+        sync: false
+      # Admin page: Google sign-in, then the password.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
