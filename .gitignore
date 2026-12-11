@@ -1,6 +1,13 @@
-# build output
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# the database (kits, photos) on your own computer
+instance/
+
+# left over from the Astro version
 dist/
-# generated types
 .astro/
 
 # dependencies

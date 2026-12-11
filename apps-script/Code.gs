@@ -1702,7 +1702,7 @@ function paymentDetailsReport_() {
 }
 
 // The Bangla QR line of Check payment details. The website offers Bangla QR
-// only when this says ✓; its own check is in src/lib/bangla-qr.ts.
+// only when this says ✓; its own check is in kitbaaz/bangla_qr.py.
 function qrReport_(rows) {
   const i = rows.findIndex(([k]) => String(k).trim() === QR_SETTING);
   if (i < 0) return `✗ ${QR_SETTING}: no such row. Run KitBaaz > Set up sheet to add it.`;

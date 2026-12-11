@@ -1,0 +1,230 @@
+{% extends 'base.html' %}
+{% import 'partials/macros.html' as ui %}
+{% set page_title = 'প্রি-অর্ডার' %}
+{% set page_description = 'KitBaaz-এ কিট প্রি-অর্ডার করুন। মাত্র ' ~ advance_pct ~ '% অগ্রিম।' %}
+
+{% block head %}
+{% if turnstile_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
+<style>
+  .order__inner {
+    max-width: 640px;
+  }
+  .form {
+    display: grid;
+    gap: 16px;
+  }
+  fieldset {
+    margin: 0;
+    min-width: 0;
+  }
+  legend {
+    font-weight: 700;
+    font-size: 1.1rem;
+    padding: 0 6px;
+  }
+  .choices {
+    display: grid;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1.5px solid #b8c7c4;
+    border-radius: 10px;
+    padding: 10px 14px;
+    min-height: 48px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .choice:has(input:checked) {
+    border-color: var(--brand);
+    background: var(--bg-soft);
+  }
+  .choice__hint {
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 0.85rem;
+    color: var(--ink-soft);
+  }
+  .choice input {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--brand);
+  }
+  .summary {
+    background: var(--bg-soft);
+  }
+  .summary__row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+  }
+  .summary__row--advance {
+    font-size: 1.1rem;
+    color: var(--brand-dark);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <section class="section order">
+    <div class="container order__inner">
+      <h1>প্রি-অর্ডার ফর্ম</h1>
+
+      {% if not kits %}
+        <div class="card">
+          <p>
+            {{ 'প্রি-অর্ডার শীঘ্রই শুরু হবে।' if shop.preorderOpen else 'প্রি-অর্ডার এখন বন্ধ আছে।' }} আগ্রহী হলে আমাদের সাথে যোগাযোগ করুন।
+          </p>
+          {% if wa %}<a class="btn btn--outline" href="{{ wa }}">WhatsApp-এ কথা বলুন</a>{% endif %}
+        </div>
+      {% else %}
+        {% set first = kits[0] %}
+        {% set first_advance = (first.price * shop.advancePercent / 100)|round(0, 'ceil')|int %}
+        <p class="section-lead">
+          ফর্মটি পূরণ করে জমা দিন। এখন কোনো টাকা দিতে হবে না; জমা দেওয়ার পর {{ advance_pct }}% অগ্রিম
+          পাঠানোর নিয়ম দেখানো হবে। অগ্রিম পাওয়ার পর {{ days }} দিনের মধ্যে ডেলিভারি।
+        </p>
+
+        {% if kits|selectattr('testPrice')|list %}{{ ui.test_price_note() }}{% endif %}
+
+        <div class="alert" id="form-alert" role="alert" hidden></div>
+
+        <form
+          id="order-form"
+          class="form"
+          method="post"
+          action="/api/order"
+          novalidate
+          data-kits="{{ kit_data }}"
+          data-advance="{{ shop.advancePercent }}"
+        >
+          <fieldset class="card">
+            <legend>কিট</legend>
+
+            <div class="field">
+              <label for="kit">কোন কিট</label>
+              <select id="kit" name="kit" required>
+                {% for k in kits %}
+                  <option value="{{ k.slug }}">{{ k.nameBn }} ({{ k.code }}) · {{ k.price|tk }}</option>
+                {% endfor %}
+              </select>
+              <p class="field__error" id="err-kit" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="quantity">পরিমাণ</label>
+              <select id="quantity" name="quantity" required>
+                {% for i in range(1, max_quantity + 1) %}<option value="{{ i }}">{{ i|bn }}টি</option>{% endfor %}
+              </select>
+              <p class="field__error" id="err-quantity" hidden></p>
+            </div>
+          </fieldset>
+
+          <fieldset class="card">
+            <legend>আপনার তথ্য</legend>
+
+            <div class="field">
+              <label for="name">নাম</label>
+              <input id="name" name="name" type="text" autocomplete="name" required maxlength="80" />
+              <p class="field__error" id="err-name" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="phone">মোবাইল নম্বর</label>
+              <input
+                id="phone"
+                name="phone"
+                type="tel"
+                inputmode="tel"
+                autocomplete="tel"
+                placeholder="01XXXXXXXXX"
+                required
+                maxlength="20"
+              />
+              <p class="field__hint">এই নম্বরে ফোন করে অর্ডার নিশ্চিত করা হবে।</p>
+              <p class="field__error" id="err-phone" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="district">জেলা</label>
+              <input
+                id="district"
+                name="district"
+                type="text"
+                autocomplete="address-level2"
+                placeholder="যেমন: ঢাকা"
+                required
+                maxlength="40"
+              />
+              <p class="field__error" id="err-district" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="address">পূর্ণ ঠিকানা</label>
+              <textarea
+                id="address"
+                name="address"
+                rows="3"
+                autocomplete="street-address"
+                placeholder="বাসা, রোড, এলাকা, থানা"
+                required
+                maxlength="300"
+              ></textarea>
+              <p class="field__error" id="err-address" hidden></p>
+            </div>
+          </fieldset>
+
+          <fieldset class="card">
+            <legend>অগ্রিম পেমেন্ট</legend>
+            <p class="field__hint">কোন মাধ্যমে {{ advance_pct }}% অগ্রিম পাঠাবেন?</p>
+            <div class="choices" role="radiogroup" aria-describedby="err-payment">
+              {% for m in payments %}
+                <label class="choice">
+                  <input type="radio" name="payment" value="{{ m }}"{% if loop.first %} checked{% endif %} />
+                  <span>{{ SITE.payments[m].labelBn }}</span>
+                  {% if m in ('qr', 'online') %}<small class="choice__hint">{{ SITE.payments[m].howBn }}</small>{% endif %}
+                </label>
+              {% endfor %}
+            </div>
+            <p class="field__error" id="err-payment" hidden></p>
+
+            <div class="field">
+              <label for="note">কিছু জানাতে চান? (ঐচ্ছিক)</label>
+              <textarea id="note" name="note" rows="2" maxlength="300"></textarea>
+            </div>
+          </fieldset>
+
+          {# Hidden from people; bots fill it in. #}
+          <div class="hp" aria-hidden="true">
+            <label for="website">Website</label>
+            <input id="website" name="website" type="text" tabindex="-1" autocomplete="off" />
+          </div>
+
+          <div class="card summary" aria-live="polite">
+            <div class="summary__row">
+              <span>মোট দাম</span>
+              <strong id="sum-total">{{ first.price|tk }}</strong>
+            </div>
+            <div class="summary__row summary__row--advance">
+              <span>অগ্রিম ({{ advance_pct }}%)</span>
+              <strong id="sum-advance">{{ first_advance|tk }}</strong>
+            </div>
+            <div class="summary__row">
+              <span>বাকি</span>
+              <strong id="sum-balance">{{ (first.price - first_advance)|tk }}</strong>
+            </div>
+          </div>
+
+          {% if turnstile_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_key }}" data-language="bn"></div>{% endif %}
+
+          <button type="submit" class="btn btn--primary btn--block" id="submit">প্রি-অর্ডার জমা দিন</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="{{ asset('js/order.js') }}"></script>{% endblock %}

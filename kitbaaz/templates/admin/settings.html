@@ -1,0 +1,73 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'সেটিংস' %}
+
+{% block head %}
+<style>
+  .confirm {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <h1>সেটিংস</h1>
+  <p class="muted">বদলালে কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।</p>
+  {% if failed %}<p class="alert" role="alert">{{ failed }}</p>{% endif %}
+  {% if closed %}<p class="alert">প্রি-অর্ডার এখন বন্ধ। ওয়েবসাইট নতুন অর্ডার নিচ্ছে না।</p>{% endif %}
+  {% if data %}
+    {% for grp in groups %}
+      <form class="card" method="post" action="/admin/settings/#{{ grp.id }}" id="{{ grp.id }}">
+        <h2>{{ grp.title }}</h2>
+        {% if grp.lead %}<p class="muted">{{ grp.lead }}</p>{% endif %}
+        {% if problem and group == grp.id %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+        {% if done == 'saved' and done_group == grp.id %}<p class="notice" role="status">সেভ হয়েছে।</p>{% endif %}
+        {% if done == 'same' and done_group == grp.id %}<p class="notice" role="status">কিছু বদলানো হয়নি।</p>{% endif %}
+        <input type="hidden" name="group" value="{{ grp.id }}" />
+        <input type="hidden" name="rev" value="{{ data.rev }}" />
+        <div class="pair">
+          {% for f in grp.fields %}
+            {% set error = errors.get(f.key) if group == grp.id else none %}
+            {% set now = value(grp.id, f.key) %}
+            <div class="field">
+              <label for="s-{{ f.key }}">{{ f.label }}</label>
+              {% if f.options %}
+                <select id="s-{{ f.key }}" name="{{ f.key }}">
+                  {% for o in f.options %}<option value="{{ o.value }}"{% if o.value == now %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+                </select>
+              {% elif f.kind == 'long' %}
+                <textarea id="s-{{ f.key }}" name="{{ f.key }}" rows="3"{% if error %} aria-invalid="true"{% endif %}>{{ now }}</textarea>
+              {% else %}
+                <input
+                  id="s-{{ f.key }}"
+                  name="{{ f.key }}"
+                  type="{{ 'tel' if f.kind == 'tel' else 'text' }}"
+                  {% if f.kind == 'number' %}inputmode="decimal"{% endif %}
+                  autocomplete="off"
+                  value="{{ now }}"
+                  {% if error %}aria-invalid="true"{% endif %}
+                />
+              {% endif %}
+              {% if f.hint %}<p class="field__hint">{{ f.hint }}</p>{% endif %}
+              {% if error %}<p class="field__error">{{ error }}</p>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+        {% if grp.needsPassword %}
+          <div class="field confirm">
+            {# For password managers: otherwise they take the box above as the user name. #}
+            <input type="text" autocomplete="username" value="{{ admin.email if admin else '' }}" readonly hidden />
+            <label for="pw-{{ grp.id }}">অ্যাডমিন পাসওয়ার্ড</label>
+            <input id="pw-{{ grp.id }}" name="password" type="password" autocomplete="current-password" required />
+            <p class="field__hint">নিরাপত্তার জন্য আবার দিতে হবে। বদলালে আপনাকে ইমেইলে জানানো হবে।</p>
+            {% if group == grp.id and errors.password %}<p class="field__error">{{ errors.password }}</p>{% endif %}
+          </div>
+        {% endif %}
+        <div class="actions">
+          <button class="btn btn--primary">সেভ করুন</button>
+        </div>
+      </form>
+    {% endfor %}
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,278 @@
+{% extends 'base.html' %}
+{% import 'partials/macros.html' as ui %}
+{% set page_title = kit.nameBn %}
+{% set page_description = kit.nameBn ~ ' (' ~ kit.code ~ '): ' ~ kit.summaryBn %}
+{% set page_image = ('/photos/' ~ kit.photo ~ '.jpg') if kit.photo else '' %}
+
+{% block head %}
+<style>
+  .preview {
+    margin: 0;
+    padding: 8px 16px;
+    text-align: center;
+    background: #fff8c5;
+    border-bottom: 1px solid #c9a400;
+  }
+  .crumbs {
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    padding: 14px 0 6px;
+  }
+  .crumbs a {
+    color: var(--ink-soft);
+  }
+  .product {
+    display: grid;
+    gap: 24px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  @media (min-width: 720px) {
+    .product {
+      grid-template-columns: 1fr 1fr;
+      align-items: start;
+      padding-top: 24px;
+    }
+  }
+  .product__badge {
+    display: inline-block;
+    background: #fff3e6;
+    color: var(--accent-dark);
+    font-weight: 600;
+    font-size: 0.88rem;
+    padding: 2px 12px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  .product__meta {
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+  }
+  .requires {
+    background: #fff3e6;
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 10px 14px;
+  }
+  .price-box {
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px;
+  }
+  .price-box__price {
+    font-size: 1.8rem;
+    font-weight: 700;
+    color: var(--brand-dark);
+    margin-bottom: 0.2em;
+  }
+  .price-box__price--tbd {
+    font-size: 1.25rem;
+  }
+  .price-box__advance {
+    margin-bottom: 0.6em;
+  }
+  .terms {
+    margin: 0 0 16px;
+    padding-left: 1.2em;
+  }
+  .product__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .grid--2 {
+    display: grid;
+    gap: 16px;
+  }
+  @media (min-width: 720px) {
+    .grid--2 {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  .list {
+    margin: 0;
+    padding-left: 1.2em;
+  }
+  @media (min-width: 720px) {
+    .list--columns {
+      columns: 2;
+      column-gap: 40px;
+    }
+    .list--columns li {
+      break-inside: avoid;
+    }
+  }
+  .muted {
+    color: var(--ink-soft);
+  }
+  .faq {
+    display: grid;
+    gap: 10px;
+  }
+  .faq details {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+  }
+  .faq summary {
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .faq details p {
+    margin: 10px 0 0;
+    color: var(--ink-soft);
+  }
+
+  /* Price and pre-order button stay visible at the bottom on phones. */
+  .sticky-cta {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: #fff;
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.06);
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  }
+  .sticky-cta__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .sticky-cta__price {
+    font-weight: 700;
+    color: var(--brand-dark);
+  }
+  @media (min-width: 720px) {
+    .sticky-cta {
+      display: none;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  {% if preview %}
+    <p class="preview" role="note">
+      {{ 'প্রিভিউ: এখন যেভাবে সেভ করা আছে।' if kit.active else 'প্রিভিউ: কিটটি লুকানো, শুধু আপনি দেখছেন।' }}
+      <a href="/admin/kits/{{ kit.code }}/">বদলান</a>
+    </p>
+  {% endif %}
+  <div class="container">
+    <nav class="crumbs" aria-label="অবস্থান">
+      <a href="/">হোম</a> <span aria-hidden="true">›</span> <a href="/#kits">কিট</a>
+      <span aria-hidden="true">›</span> <span>{{ kit.nameBn }}</span>
+    </nav>
+  </div>
+
+  <section class="container product">
+    <div class="product__media">
+      {{ ui.kit_gallery(kit) }}
+    </div>
+
+    <div class="product__info">
+      <p class="product__badge">
+        {{ 'এক্সপ্যানশন প্যাক' if kit.kind == 'expansion' else 'অ্যাকসেসরি' if kit.kind == 'accessory' else 'প্রি-অর্ডার' }}
+      </p>
+      <h1>{{ kit.nameBn }}</h1>
+      <p class="product__meta">
+        {{ kit.name }} · {{ kit.code }}{% if kit.ageMin is not none %} · বয়স {{ kit.ageMin|bn }}+{% endif %}
+      </p>
+      <p>{{ kit.summaryBn }}</p>
+      {% if kit.requiresBn %}<p class="requires"><strong>আরও লাগবে:</strong> {{ kit.requiresBn }}</p>{% endif %}
+
+      <div class="price-box">
+        {% if price %}
+          <p class="price-box__price">{{ price|tk }}</p>
+          <p class="price-box__advance">
+            অগ্রিম {{ advance_pct }}%: <strong>{{ advance|tk }}</strong>
+          </p>
+          {% if orderable.testPrice %}{{ ui.test_price_note() }}{% endif %}
+        {% else %}
+          <p class="price-box__price price-box__price--tbd">দাম শীঘ্রই জানানো হবে</p>
+        {% endif %}
+        <ul class="terms">
+          <li>ডেলিভারি: অগ্রিম পাওয়ার পর {{ days }} দিন</li>
+          <li>অগ্রিম: মোট দামের {{ advance_pct }}%</li>
+          <li>পেমেন্ট: {{ payments }}</li>
+        </ul>
+        <div class="product__actions">
+          {% if can_order %}
+            <a class="btn btn--primary" href="{{ order_href }}">প্রি-অর্ডার করুন</a>
+          {% elif shop.preorderOpen and price_wa %}
+            <a class="btn btn--primary" href="{{ price_wa }}">দাম জানতে WhatsApp করুন</a>
+          {% else %}
+            <span class="btn btn--primary" aria-disabled="true">প্রি-অর্ডার শীঘ্রই শুরু</span>
+          {% endif %}
+          {% if wa and (can_order or not price_wa) %}<a class="btn btn--outline" href="{{ wa }}">WhatsApp-এ প্রশ্ন করুন</a>{% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container grid grid--2">
+      {% if kit.learnBn %}
+        <div class="card{% if not kit.specsBn %} wide{% endif %}">
+          <h2>যা শিখবেন</h2>
+          <ul class="list">
+            {% for item in kit.learnBn %}<li>{{ item }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+      {% if kit.specsBn %}
+        <div class="card{% if not kit.learnBn %} wide{% endif %}">
+          <h2>কিটের তথ্য</h2>
+          <ul class="list">
+            {% for item in kit.specsBn %}<li>{{ item }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+      {# Last, because it can be long. #}
+      <div class="card wide">
+        <h2>বক্সে যা থাকছে</h2>
+        {% if kit.inTheBoxBn %}
+          <ul class="list{% if kit.inTheBoxBn|length > 7 %} list--columns{% endif %}">
+            {% for item in kit.inTheBoxBn %}<li>{{ item }}</li>{% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">বক্সের সম্পূর্ণ তালিকা শীঘ্রই যোগ করা হবে।</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--soft">
+    <div class="container">
+      <h2>সাধারণ প্রশ্ন</h2>
+      <div class="faq">
+        {% for f in faqs %}
+          <details>
+            <summary>{{ f.q }}</summary>
+            <p>{{ f.a }}</p>
+          </details>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <div class="sticky-cta">
+    <div class="container sticky-cta__inner">
+      <span class="sticky-cta__price">{{ price|tk if price else 'দাম শীঘ্রই' }}</span>
+      {% if can_order %}
+        <a class="btn btn--primary" href="{{ order_href }}">প্রি-অর্ডার</a>
+      {% elif shop.preorderOpen and price_wa %}
+        <a class="btn btn--primary" href="{{ price_wa }}">দাম জানুন</a>
+      {% else %}
+        <span class="btn btn--primary" aria-disabled="true">শীঘ্রই</span>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="{{ asset('js/gallery.js') }}"></script>{% endblock %}

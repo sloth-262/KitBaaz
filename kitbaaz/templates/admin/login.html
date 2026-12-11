@@ -1,0 +1,42 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'লগ ইন' %}
+
+{% block head %}
+<style>
+  .login {
+    max-width: 420px;
+    margin: 24px auto;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <div class="card login">
+    <h1>অ্যাডমিন লগ ইন</h1>
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+    {% if code == 'out' %}<p class="notice">লগ আউট হয়েছে।</p>{% endif %}
+    {% if not ready %}<p>অ্যাডমিন পাতা এখনো চালু করা হয়নি।</p>{% endif %}
+    {% if ready and not ask_password %}
+      <form method="post" action="/admin/auth/google">
+        <p class="muted">ধাপ ১: KitBaaz-এর Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।</p>
+        <input type="hidden" name="next" value="{{ next_page }}" />
+        <button class="btn btn--primary btn--block">Google দিয়ে সাইন ইন</button>
+      </form>
+    {% endif %}
+    {% if ask_password %}
+      <form method="post" action="/admin/auth/password">
+        {% if step %}<p class="muted">ধাপ ২: {{ step.email }}-এর জন্য অ্যাডমিন পাসওয়ার্ড দিন।</p>{% endif %}
+        <input type="hidden" name="next" value="{{ next_page }}" />
+        {# For password managers, so the password is saved under the right name. #}
+        <input type="text" autocomplete="username" value="{{ step.email if step else first_email }}" readonly hidden />
+        <div class="field">
+          <label for="password">পাসওয়ার্ড</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
+        </div>
+        <div class="actions">
+          <button class="btn btn--primary btn--block">লগ ইন</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+{% endblock %}

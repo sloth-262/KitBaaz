@@ -1,0 +1,148 @@
+{% extends 'admin/base.html' %}
+{% set page_title = order_id %}
+
+{% block content %}
+  <p><a href="/admin/orders/">← সব অর্ডার</a></p>
+  {% if failed %}<p class="alert" role="alert">{{ failed }}</p>{% endif %}
+  {% if not order and not failed %}<p class="alert">এই নম্বরের কোনো অর্ডার নেই।</p>{% endif %}
+  {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+  {% if done == 'saved' %}<p class="notice" role="status">সেভ হয়েছে।</p>{% endif %}
+  {% if done == 'booked' %}<p class="notice" role="status">কুরিয়ার বুক হয়েছে। নিচের মেসেজটি গ্রাহককে পাঠান।</p>{% endif %}
+
+  {% if order and v %}
+    <section class="card">
+      <h1>{{ v.customer }}</h1>
+      <p>
+        <span class="badge" data-status="{{ status }}">{{ status_label(status) }}</span>
+        {% if order.source == 'website-test' %}<span class="badge badge--test">টেস্ট অর্ডার</span>{% endif %}
+      </p>
+      <dl class="facts">
+        <dt>অর্ডার</dt>
+        <dd>{{ order.id }}, {{ date_time_short(order.date) }}</dd>
+        <dt>কিট</dt>
+        <dd>{{ order.kit }} × {{ v.quantity|bn }}</dd>
+        <dt>মোট দাম</dt>
+        <dd>{{ number(v.price)|tk }}</dd>
+        <dt>অগ্রিম</dt>
+        <dd>{{ (number(v.advancePaid)|tk ~ ' পাওয়া গেছে') if number(v.advancePaid) > 0 else (number(v.advanceDue)|tk ~ ' বাকি') }}</dd>
+        <dt>ডেলিভারিতে নেবে</dt>
+        <dd>{{ order.balance|tk }}</dd>
+        <dt>পেমেন্ট</dt>
+        <dd>
+          {{ order.payment }}
+          {% if order.trxId %}<br />TrxID: <strong>{{ order.trxId }}</strong>{% endif %}
+          {% if order.paidFrom %}<br />যেখান থেকে: {{ order.paidFrom }}{% endif %}
+          {% if order.claimedAt %}<br />{{ date_time_short(order.claimedAt) }}{% endif %}
+        </dd>
+        <dt>ঠিকানা</dt>
+        <dd>{{ v.address }}</dd>
+        {% if order.trackingId %}<dt>ট্র্যাকিং আইডি</dt><dd><a href="/track/?t={{ order.trackingId|replace('-', '', 1) }}">{{ order.trackingId }}</a></dd>{% endif %}
+        {% if v.shipTracking %}<dt>শিপিং</dt><dd><a href="{{ ship_url }}" rel="noreferrer" target="_blank">{{ v.shipTracking }}</a></dd>{% endif %}
+        {% if v.courierId %}<dt>কুরিয়ার</dt><dd>{{ v.courier }} {% if courier_url %}<a href="{{ courier_url }}" rel="noreferrer" target="_blank">{{ v.courierId }}</a>{% else %}{{ v.courierId }}{% endif %}</dd>{% endif %}
+        {% if order.deliveredAt %}<dt>পৌঁছেছে</dt><dd>{{ date_short(order.deliveredAt) }}</dd>{% endif %}
+        {% if v.notes %}<dt>নোট</dt><dd style="white-space: pre-wrap">{{ v.notes }}</dd>{% endif %}
+      </dl>
+      <div class="actions">
+        <a class="btn btn--outline" href="tel:{{ v.phone }}">ফোন করুন: {{ v.phone|bn }}</a>
+      </div>
+    </section>
+
+    {% if refund %}<p class="alert">অর্ডারটি বাতিল, কিন্তু {{ number(v.advancePaid)|tk }} অগ্রিম নেওয়া আছে। টাকা ফেরত দিতে হবে কিনা দেখুন।</p>{% endif %}
+
+    {% if nxt %}
+      <form class="card next" method="post">
+        <h2>{{ nxt.title }}</h2>
+        <p class="muted">{{ nxt.help }}</p>
+        <input type="hidden" name="rev" value="{{ order.rev }}" />
+        <input type="hidden" name="status" value="{{ nxt.to }}" />
+        {% if nxt.field %}
+          <div class="field">
+            <label for="next-field">{{ nxt.label }}</label>
+            <input id="next-field" type="text" name="{{ nxt.field }}" value="{{ next_value }}"{% if nxt.field == 'advancePaid' %} inputmode="numeric" required{% endif %} />
+            {% if errors[nxt.field] %}<p class="field__error">{{ errors[nxt.field] }}</p>{% endif %}
+          </div>
+        {% endif %}
+        <div class="actions"><button class="btn btn--primary">{{ nxt.button }}</button></div>
+      </form>
+    {% endif %}
+
+    {% if can_book %}
+      <details class="card{% if status == 'Customs' %} next{% endif %}"{% if status == 'Customs' %} open{% endif %}>
+        <summary>কুরিয়ার বুক করুন</summary>
+        <form method="post">
+          <p class="muted">এতে কুরিয়ারের কাছে আসল পার্সেল তৈরি হবে।</p>
+          <dl class="facts">
+            <dt>প্রাপক</dt><dd>{{ v.customer }}, {{ v.phone|bn }}</dd>
+            <dt>ঠিকানা</dt><dd>{{ v.address }}</dd>
+            <dt>কুরিয়ার টাকা নেবে</dt><dd><strong>{{ order.balance|tk }}</strong></dd>
+          </dl>
+          <input type="hidden" name="rev" value="{{ order.rev }}" />
+          <input type="hidden" name="do" value="book" />
+          <div class="field">
+            <label for="book-courier">কুরিয়ার</label>
+            <select id="book-courier" name="courier">
+              {% for c in couriers %}<option{% if c == order.defaultCourier %} selected{% endif %}>{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required /> ঠিকানা, ফোন আর টাকা মিলিয়ে দেখেছি</label>
+          <div class="actions"><button class="btn btn--primary">পার্সেল বুক করুন</button></div>
+        </form>
+      </details>
+    {% endif %}
+
+    {% if order.message %}
+      <section class="card">
+        <h2>গ্রাহকের জন্য মেসেজ</h2>
+        <p class="draft">{{ order.message }}</p>
+        {% if order.whatsapp %}<div class="actions"><a class="btn btn--primary" href="{{ order.whatsapp }}" target="_blank" rel="noreferrer">WhatsApp-এ পাঠান</a></div>{% endif %}
+      </section>
+    {% endif %}
+
+    <details class="card"{% if typed is not none %} open{% endif %}>
+      <summary>সব তথ্য বদলান বা অর্ডার বাতিল করুন</summary>
+      <form method="post">
+        <input type="hidden" name="rev" value="{{ order.rev }}" />
+        <div class="field">
+          <label for="f-status">স্ট্যাটাস</label>
+          <select id="f-status" name="status">
+            {% for s in statuses %}<option value="{{ s.id }}"{% if s.id == status %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="pair">
+          {% for t in text_fields %}
+            <div class="field">
+              <label for="f-{{ t.f }}">{{ t.label }}</label>
+              <input id="f-{{ t.f }}" name="{{ t.f }}" type="{{ t.type or 'text' }}" value="{{ value(t.f) }}"{% if t.numeric %} inputmode="numeric"{% endif %}{% if errors[t.f] %} aria-invalid="true"{% endif %} />
+              {% if errors[t.f] %}<p class="field__error">{{ errors[t.f] }}</p>{% endif %}
+            </div>
+          {% endfor %}
+          <div class="field">
+            <label for="f-courier">কুরিয়ার</label>
+            <select id="f-courier" name="courier">
+              <option value="">নেই</option>
+              {% for c in couriers %}<option{% if c == value('courier') %} selected{% endif %}>{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="f-address">ঠিকানা</label>
+          <textarea id="f-address" name="address" rows="3">{{ value('address') }}</textarea>
+          {% if errors.address %}<p class="field__error">{{ errors.address }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="f-notes">নোট (গ্রাহক দেখেন না)</label>
+          <textarea id="f-notes" name="notes" rows="3">{{ value('notes') }}</textarea>
+          {% if errors.notes %}<p class="field__error">{{ errors.notes }}</p>{% endif %}
+        </div>
+        <div class="actions"><button class="btn btn--primary">সেভ করুন</button></div>
+      </form>
+    </details>
+
+    <section class="card">
+      <h2>স্ট্যাটাসের ইতিহাস</h2>
+      {% if not order.history %}<p class="muted">এখনো কিছু নেই।</p>{% endif %}
+      <ul>{% for line in order.history %}<li>{{ line[:10]|bn }}: {{ status_label(line[11:]|trim) }}</li>{% endfor %}</ul>
+      <p><a href="{{ order.rowUrl }}" target="_blank" rel="noreferrer">Google Sheet-এ দেখুন</a></p>
+    </section>
+  {% endif %}
+{% endblock %}

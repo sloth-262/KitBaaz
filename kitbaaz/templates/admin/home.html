@@ -1,0 +1,24 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'আজকের কাজ' %}
+
+{% block content %}
+  <h1>আজকের কাজ</h1>
+  {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+  {% if not problem and not groups %}<p class="notice">এখন কোনো কাজ বাকি নেই।</p>{% endif %}
+  {% for grp in groups %}
+    <section class="card">
+      <h2>{{ grp.label }} ({{ grp.orders|length|bn }})</h2>
+      <p class="muted">{{ grp.hint }}</p>
+      {% if grp.id == 'order' %}
+        <p>মোট লাগবে: {% for kit, n in to_buy.items() %}{{ kit }} {{ n|bn }}টি{% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% endif %}
+      {% with orders = grp.orders %}{% include 'admin/order_rows.html' %}{% endwith %}
+    </section>
+  {% endfor %}
+  {% if fresh %}
+    <section class="card">
+      <h2>নতুন অর্ডার, অগ্রিমের অপেক্ষায় ({{ fresh|length|bn }})</h2>
+      {% with orders = fresh %}{% include 'admin/order_rows.html' %}{% endwith %}
+    </section>
+  {% endif %}
+{% endblock %}

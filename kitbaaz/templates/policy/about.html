@@ -1,0 +1,28 @@
+{% extends 'policy/base.html' %}
+{% set page_title = 'আমাদের সম্পর্কে' %}
+{% set page_description = SITE.name ~ ': ' ~ SITE.tagline ~ '। আমরা কারা, কীভাবে কাজ করি আর কীভাবে যোগাযোগ করবেন।' %}
+
+{% block body %}
+  <p>
+    {{ SITE.name }} বাংলাদেশে সবার হাতে রোবোটিক্স আর কোডিং শেখার কিট পৌঁছে দেয়। আমরা ACEBOTT ব্র্যান্ডের STEM
+    ও রোবোটিক্স কিট প্রি-অর্ডারে এনে বাসায় পৌঁছে দিই, যাতে নিজের হাতে বানিয়ে শেখা যায়।
+  </p>
+
+  <h2>কীভাবে কাজ করি</h2>
+  <ol>
+    <li>আপনি ওয়েবসাইটে কিট বেছে প্রি-অর্ডার করেন আর {{ advance }}% অগ্রিম দেন।</li>
+    <li>অগ্রিম পাওয়ার পর আমরা সরবরাহকারীর কাছ থেকে কিটটি আনি; আপনি ট্র্যাকিং আইডি দিয়ে প্রতিটি ধাপ দেখতে পারেন।</li>
+    <li>সাধারণত {{ days }} দিনের মধ্যে কুরিয়ারে কিট আপনার বাসায় পৌঁছায়; বাকি টাকা তখন দেন।</li>
+  </ol>
+
+  <h2>যোগাযোগ</h2>
+  <ul>
+    <li>ফোন: {% if shop.phone %}<a href="tel:{{ shop.phone }}">{{ shop.phone|bn }}</a>{% else %}শীঘ্রই{% endif %}</li>
+    <li>WhatsApp: {% if wa %}<a href="{{ wa }}">মেসেজ পাঠান</a>{% else %}শীঘ্রই{% endif %}</li>
+    <li>Messenger: {% if messenger %}<a href="{{ messenger }}">মেসেজ পাঠান</a>{% else %}শীঘ্রই{% endif %}</li>
+    <li>ইমেইল: {% if shop.email %}<a href="mailto:{{ shop.email }}">{{ shop.email }}</a>{% else %}শীঘ্রই{% endif %}</li>
+    {% if shop.facebookUrl %}<li>Facebook: <a href="{{ shop.facebookUrl }}">{{ SITE.name }}-এর পেজ</a></li>{% endif %}
+    {% if POLICY.address %}<li>ঠিকানা: {{ POLICY.address }}</li>{% endif %}
+    {% if POLICY.tradeLicence %}<li>ট্রেড লাইসেন্স নম্বর: {{ POLICY.tradeLicence }}</li>{% endif %}
+  </ul>
+{% endblock %}

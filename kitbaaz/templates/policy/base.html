@@ -1,0 +1,26 @@
+{#- Shared frame for the policy pages: title, last-updated date, a "draft"
+    notice until Shakil confirms them (POLICY in kitbaaz/site.py), and links to the
+    other policy pages. A page sets page_title and page_description and fills the
+    block body. -#}
+{% extends 'base.html' %}
+{% set noindex = not POLICY.confirmed %}
+
+{% block content %}
+  <section class="section">
+    <div class="container policy">
+      {% if not POLICY.confirmed %}
+        <p class="policy__draft" role="note">
+          খসড়া: এই পাতাটি এখনো চূড়ান্ত নয়। চূড়ান্ত হলে এই নোটটি সরিয়ে দেওয়া হবে।
+        </p>
+      {% endif %}
+      <h1>{{ page_title }}</h1>
+      <p class="policy__date">সর্বশেষ হালনাগাদ: {{ policy_date() }}</p>
+      <div class="policy__body">
+        {% block body %}{% endblock %}
+      </div>
+      <nav class="policy__more" aria-label="অন্যান্য নীতি">
+        {% for p in POLICY_PAGES if p.href != here %}<a href="{{ p.href }}">{{ p.label }}</a>{% endfor %}
+      </nav>
+    </div>
+  </section>
+{% endblock %}

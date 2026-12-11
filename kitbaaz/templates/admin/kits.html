@@ -1,0 +1,135 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'কিট ও দাম' %}
+
+{% block head %}
+<style>
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 8px;
+  }
+  .head h1 {
+    margin: 0;
+  }
+  .kits {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .kits li {
+    display: grid;
+    grid-template-columns: 1fr 96px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+  }
+  .kits .is-new {
+    background: #e5f4ea;
+  }
+  .kits input {
+    scroll-margin: 40vh; /* a new kit's price box opens mid-screen, not under the save button */
+  }
+  .kits a {
+    display: grid;
+    grid-template-columns: 60px 1fr;
+    gap: 10px;
+    align-items: center;
+    color: inherit;
+    text-decoration: none;
+    line-height: 1.45;
+  }
+  .kits a:hover strong {
+    color: var(--brand);
+  }
+  .kits a strong,
+  .kits a .muted {
+    display: block;
+  }
+  .kits img,
+  .no-photo {
+    width: 60px;
+    height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+  }
+  .no-photo {
+    display: grid;
+    place-items: center;
+    font-size: 0.7rem;
+    color: var(--ink-soft);
+    background: var(--bg-soft);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <div class="head">
+    <h1>কিট ও দাম</h1>
+    <a class="btn btn--outline" href="/admin/kits/new/">+ নতুন কিট</a>
+  </div>
+  <p class="muted">
+    লেখা বা ছবি বদলাতে কিটের নামে চাপুন। ডান পাশের ঘরে পুরো দাম টাকায় লিখুন। খালি রাখলে ওয়েবসাইটে "দাম শীঘ্রই" দেখাবে আর কিটটি
+    অর্ডার করা যাবে না। নতুন দাম শুধু নতুন অর্ডারে খাটবে।
+  </p>
+  {% if failed %}<p class="alert" role="alert">{{ failed }}</p>{% endif %}
+  {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+  {% if done %}
+    <p class="notice" role="status">
+      {{ (done|int|bn ~ 'টি দাম সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।') if done|int else 'কোনো দাম বদলানো হয়নি।' }}
+    </p>
+  {% endif %}
+  {% if added %}<p class="notice" role="status">{{ added }} যোগ হয়েছে। এখন নিচে এর দাম লিখে সেভ করুন।</p>{% endif %}
+  {% if deleted %}<p class="notice" role="status">{{ deleted }} মুছে ফেলা হয়েছে।</p>{% endif %}
+  <form method="post">
+    {% for grp in groups %}
+      <section class="card">
+        <h2>{{ grp.nameBn }}</h2>
+        <ul class="kits">
+          {% for k in grp.kits %}
+            <li{% if k.code == added %} class="is-new"{% endif %}>
+              <a href="/admin/kits/{{ k.code }}/">
+                {% if k.photo %}
+                  <img src="/photos/{{ k.photo }}-s.jpg" alt="" width="60" height="40" loading="lazy" />
+                {% else %}
+                  <span class="no-photo">ছবি নেই</span>
+                {% endif %}
+                <span>
+                  <strong>{{ k.nameBn }}</strong>
+                  <span class="muted">{{ k.code }}{% if prices is not none %} · এখন: {{ shown(k.code) }}{% endif %}</span>
+                  {% if not k.active %}<span class="badge" data-status="Cancelled">লুকানো</span>{% endif %}
+                </span>
+              </a>
+              {% if prices is not none %}
+                <div>
+                  <input type="hidden" name="was-{{ k.code }}" value="{{ prices.get(k.code, '') if prices.get(k.code) is not none else '' }}" />
+                  <input
+                    id="p-{{ k.code }}"
+                    name="price-{{ k.code }}"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    aria-label="{{ k.nameBn }}, দাম (টাকা)"
+                    value="{{ value(k.code) }}"
+                    {% if k.code == added %}autofocus{% endif %}
+                    {% if errors[k.code] %}aria-invalid="true"{% endif %}
+                  />
+                  {% if errors[k.code] %}<p class="field__error">{{ errors[k.code] }}</p>{% endif %}
+                </div>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endfor %}
+    {% if prices is not none %}
+      <div class="savebar">
+        <button class="btn btn--primary btn--block">দাম সেভ করুন</button>
+      </div>
+    {% endif %}
+  </form>
+{% endblock %}

@@ -2,49 +2,90 @@
 
 Bangla pre-order website for ACEBOTT STEM and robotics kits in Bangladesh.
 
-Built with [Astro](https://astro.build) and deployed to Cloudflare Workers.
+Built with [Flask](https://flask.palletsprojects.com) (Python 3.11+). Orders, prices and settings live in a Google
+Sheet (`apps-script/`); kits, photos and a small cache live in one SQLite database file.
 
 ## Commands
 
+Once, on a new computer:
+
+```
+python -m venv .venv
+.venv\Scripts\activate            # Windows; on Linux or macOS: source .venv/bin/activate
+pip install -r requirements-dev.txt
+copy .env.example .env            # then fill it in, see below
+flask --app kitbaaz migrate
+```
+
 | Command | What it does |
 |---|---|
-| `npm install` | Install dependencies |
-| `npm run db:local` | Make or update the local copy of the kit database. Run it once before `npm run dev`, and again when `migrations/` has new files |
-| `npm run dev` | Start the local site at http://localhost:4321 |
-| `npm run build` | Build the site into `dist/` |
-| `npm run check` | Type-check the project |
-| `npm run fake-sheet` | Pretend Sheet with sample orders, to try the admin page locally |
-| `npm run test:apps-script` | Test the order sheet script |
-| `npm run deploy` | Build, update the live database if `migrations/` has new files, and publish to Cloudflare (needs `npx wrangler login` first) |
+| `flask --app kitbaaz migrate` | Make or update the database (`instance/kitbaaz.db`). Run again when `migrations/` has new files |
+| `flask --app kitbaaz run --debug` | The site on your computer, at http://127.0.0.1:5000 |
+| `python -m pytest` | Test the website |
+| `flask --app kitbaaz import-photos FILE` | Load kit photos exported from Cloudflare KV (see "Moving from Cloudflare") |
+| `flask --app kitbaaz sweep-payments` | Run the online payment safety net once (it also runs by itself, see below) |
+| `npm run fake-sheet` | Pretend Sheet with sample orders, to try the admin page locally (needs Node.js) |
+| `npm run test:apps-script` | Test the order sheet script (needs Node.js) |
+
+`--debug` also turns on development mode: test prices, a `KB-DEV-XXXX` order ID when no Sheet is set up, and admin
+sign-in with the password only.
 
 ## Where things are
 
 | What | File |
 |---|---|
-| Contact details, advance %, delivery days, pre-orders on/off | Admin page > সেটিংস (Google Sheet, Settings tab). `src/data/site.ts` has the first-time values |
-| Kits: text, photos, shown or hidden | Admin page > কিট (database and photo storage: `src/lib/kits.ts`, `src/lib/photos.ts`) |
-| Series names, kit rules, test price | `src/data/products.ts` |
-| Prices, payment details | Admin page > কিট and সেটিংস (Google Sheet, Prices and Settings tabs), read by `src/lib/site-data.ts` |
-| Landing page | `src/pages/index.astro` |
-| Kit pages | `src/pages/kits/[slug].astro` |
-| Pre-order form | `src/pages/order.astro` |
-| Thank-you page | `src/pages/thanks.astro` |
-| Order handler (server) | `src/pages/api/order.ts` |
-| Payment TrxID handler (server) | `src/pages/api/payment.ts` |
-| Talking to the Google Sheet | `src/lib/sheet.ts` |
-| Order rules (phone check, totals) | `src/lib/order.ts` |
-| Bangla QR (reads Shakil's QR, adds amount and order number) | `src/lib/bangla-qr.ts` |
-| Order tracking page | `src/pages/track.astro`, `src/lib/track.ts`, `src/lib/couriers.ts` |
-| Admin page | `src/pages/admin/`, and `src/lib/admin-*.ts` for login, orders, prices and settings, kits |
+| Contact details, advance %, delivery days, pre-orders on/off | Admin page > সেটিংস (Google Sheet, Settings tab). `kitbaaz/site.py` has the first-time values |
+| Kits: text, photos, shown or hidden | Admin page > কিট (database: `kitbaaz/kits.py`, `kitbaaz/photos.py`) |
+| Series names, kit rules, test price | `kitbaaz/catalog.py` |
+| Prices, payment details | Admin page > কিট and সেটিংস (Google Sheet, Prices and Settings tabs), read by `kitbaaz/site_data.py` |
+| Public pages (home, kit pages, order form, thank-you, tracking, policies) | `kitbaaz/views_public.py`, `kitbaaz/templates/` |
+| Order and payment handlers (server) | `kitbaaz/views_api.py` |
+| Admin page | `kitbaaz/views_admin.py`, `kitbaaz/templates/admin/`, and `kitbaaz/admin_*.py` for login, orders, prices and settings, kits |
+| Talking to the Google Sheet | `kitbaaz/sheet.py` |
+| Order rules (phone check, totals) | `kitbaaz/order.py`, and the same rules for the browser in `kitbaaz/static/js/rules.js` |
+| Bangla QR | `kitbaaz/bangla_qr.py` (checks the QR text), `kitbaaz/static/js/bangla-qr.js` (makes each order's QR) |
+| Order tracking | `kitbaaz/track.py` |
+| Shared layout | `kitbaaz/templates/base.html`, `kitbaaz/templates/partials/macros.html` |
+| Colours, fonts and base styles | `kitbaaz/static/css/` |
+| Checks on every request (cross-site forms, admin sign-in) | `kitbaaz/__init__.py` |
 | Order sheet script + setup guide | `apps-script/` |
-| Shared layout, fonts | `src/layouts/Base.astro` |
-| Colours and base styles | `src/styles/global.css` |
 
 ## Settings and secrets
 
-Copy `.dev.vars.example` to `.dev.vars` for local development. On Cloudflare, set each value with `npx wrangler secret put NAME`.
+Copy `.env.example` to `.env` for local development. On the live server, set the same names as environment
+variables, or in a `.env` file next to `wsgi.py`. `.env` is never committed.
 
 Without `ORDER_WEBHOOK_URL`, local test orders get a `KB-DEV-XXXX` ID and are not saved anywhere.
+
+## Running it on a server
+
+Any host that runs Python works (a small VPS, Render, Railway, PythonAnywhere, …). The site needs:
+
+1. Python 3.11 or newer, and `pip install -r requirements.txt`.
+2. The secrets above as environment variables.
+3. A folder that is kept between restarts and deploys, for the database: set `DATABASE_PATH` to a file in it.
+   **Back this file up**: it holds the kits and their photos.
+4. `flask --app kitbaaz migrate` once, and after every deploy (it does nothing when there is nothing new).
+5. A start command: `gunicorn --workers 2 --threads 4 --bind 0.0.0.0:$PORT wsgi:app` on Linux
+   (`waitress-serve --port=8000 wsgi:app` on Windows).
+6. HTTPS in front of it (most hosts do this). The admin cookies only work over HTTPS. The site trusts the host's
+   `X-Forwarded-*` headers; set `TRUST_PROXY=0` if nothing is in front of it.
+
+Hosts that put the site to sleep when nobody visits also stop the payment safety net; use a scheduler there (below).
+
+### Moving from Cloudflare
+
+The Astro version kept the kits in Cloudflare D1 and the photos in Cloudflare KV. To bring the live ones over:
+
+```
+npx wrangler d1 export kitbaaz --remote --output kits.sql
+```
+
+Then, on a new database: run `flask --app kitbaaz migrate`, load the kit rows from `kits.sql` (only the `INSERT INTO
+kits` lines, after emptying the table), and load the photos with `flask --app kitbaaz import-photos FILE`, where FILE
+is a JSON list of `{"key": "<id>.jpg", "value": "<base64>"}`, one per file in the `KIT_PHOTOS` namespace.
+`.wrangler/kit-photos/kv.json` from December 2026 is in that form. After that, update the Google sign-in redirect
+address (below) and the Sheet's web app needs no change.
 
 ### Admin page (/admin)
 
@@ -58,7 +99,7 @@ minutes. Changing payment numbers or the alert email asks for the admin password
 new ones are emailed to the old and new alert email and to the Sheet's owner. (Changes typed directly in the Sheet
 are not emailed.)
 
-Signing in takes two steps: Google, with an email listed in `ADMIN_EMAILS` (`src/lib/admin-auth.ts`),
+Signing in takes two steps: Google, with an email listed in `ADMIN_EMAILS` (`kitbaaz/admin_auth.py`),
 then the admin password. The live site keeps `/admin` closed until all three secrets are set:
 
 | Secret | Value |
@@ -73,27 +114,26 @@ To set it up, signed in to the KitBaaz Google account:
 2. At https://console.cloud.google.com create a project called KitBaaz. Open **Google Auth Platform**, set it up
    (app name KitBaaz, audience **External**) and add the KitBaaz email under **Audience > Test users**.
 3. **Clients > Create client > Web application**. Under **Authorized redirect URIs** add
-   `https://kitbaaz.kitbaaz.workers.dev/admin/auth/callback`. Add the same address on the new domain when it is ready.
-4. Set the three secrets with `npx wrangler secret put NAME`, then `npm run deploy`.
+   `https://<the site's address>/admin/auth/callback`, for every address the site is reached at.
+4. Set the three secrets on the server and restart the site.
 
 After 5 wrong passwords, sign-in is closed for 15 minutes. Signing in lasts 7 days.
 
-Locally, `ADMIN_PASSWORD` alone is enough. **If `.dev.vars` has the live Sheet's address, the local admin page
-changes real orders.** To practise, run `npm run fake-sheet` and use the address and secret shown in `.dev.vars.example`.
+Locally, `ADMIN_PASSWORD` alone is enough. **If `.env` has the live Sheet's address, the local admin page
+changes real orders.** To practise, run `npm run fake-sheet` and use the address and secret shown in `.env.example`.
 
 ### Kits and photos
 
 Kits are added, changed, hidden and deleted at `/admin/kits/`. A kit has one main photo, shown on cards, and up to 7
-more on its own page. Their text is in a Cloudflare D1 database called `kitbaaz` (binding `DB`), their photos in
-Cloudflare KV (binding `KIT_PHOTOS`), and their prices in the Google Sheet, matched by model code. All of it fits in
-Cloudflare's free plan. The public pages use a copy kept in KV (`src/lib/site-data.ts`), so they stay fast and keep
-working if the Sheet or the database is down.
+more on its own page. Their text and photos are in the database (`kits` and `photos` tables), and their prices in the
+Google Sheet, matched by model code. The public pages use a copy kept in memory and in the database
+(`kitbaaz/site_data.py`), so they stay fast and keep working if the Sheet is down.
 
-`migrations/` has the table and the first 43 kits. Those files run once: changing them later does nothing. To
-change the table, add a new file (`npx wrangler d1 migrations create kitbaaz <name>`).
+`migrations/` has the tables and the first 43 kits. Those files run once: changing them later does nothing. To
+change a table, add a new numbered file.
 
-- Undo a mistake: D1 can go back to any minute of the last 7 days, see `npx wrangler d1 time-travel --help`.
-- Save a copy: `npx wrangler d1 export kitbaaz --remote --output kits.sql`. Photos are not in it.
+- Save a copy: copy the database file while the site is stopped, or use `sqlite3 kitbaaz.db ".backup copy.db"`
+  while it runs. Photos are in it.
 
 Use only photos KitBaaz took itself or has written permission for, ACEBOTT's included.
 
@@ -111,38 +151,42 @@ order form only while these are set:
 | `SSLCOMMERZ_SANDBOX` | `true` for a sandbox store; remove for the live store |
 
 To test: register a sandbox store at https://sandbox-gw.sslcommerz.com/register, set the three
-secrets on Cloudflare (`npx wrangler secret put NAME`), deploy, and pay with the test card
-`4111 1111 1111 1111` (expiry and CVV are shown in SSLCommerz's docs) or mobile banking OTP `111111`.
-SSLCommerz's server cannot reach `localhost`, so test the full flow on the deployed site.
+secrets on the server, and pay with the test card `4111 1111 1111 1111` (expiry and CVV are shown in
+SSLCommerz's docs) or mobile banking OTP `111111`. SSLCommerz's server cannot reach your own computer,
+so test the full flow on the deployed site.
 
-Files: `src/lib/sslcommerz.ts` (talks to SSLCommerz), `src/lib/online-payment.ts`, `src/pages/api/pay/`
-(start, success, fail, cancel, ipn) and `src/middleware.ts` (refuses cross-site form posts, except
-SSLCommerz's callbacks).
+Files: `kitbaaz/sslcommerz.py` (talks to SSLCommerz), `kitbaaz/payments.py`, the `/api/pay/` routes in
+`kitbaaz/views_api.py` (start, success, fail, cancel, ipn) and `kitbaaz/__init__.py` (refuses cross-site
+form posts, except SSLCommerz's callbacks).
 
 Payments that need a person (marked risky by SSLCommerz, less than the advance due, or for an order
 that is already paid or cancelled) are saved with a note but not confirmed, and the alert email starts with ⚠️.
 
 **Safety net.** If the customer closes the browser after paying and SSLCommerz's IPN is also lost,
-the payment would never reach the Sheet. So every payment attempt is remembered in KV
-(`SITE_CACHE`, keys `pay:<tran_id>`), and every 15 minutes a cron trigger (`src/worker.ts`,
-`triggers` in `wrangler.jsonc`) asks SSLCommerz about each open attempt older than 5 minutes. A
-completed payment is recorded the normal way (verified, then sent to the Sheet, which ignores
-payments it already has), so a late one is confirmed with the usual ✅ email. Attempts are
-forgotten once recorded, after 2 hours with nothing paid, or after 24 hours if still pending.
-Files: `src/lib/payment-attempts.ts`, `src/lib/payment-sweep.ts`. Runs show in the Worker's logs as
-"Payment safety net". To run it locally: open `http://localhost:4321/cdn-cgi/handler/scheduled`.
+the payment would never reach the Sheet. So every payment attempt is remembered in the database
+(`kv` table, keys `pay:<tran_id>`), and every 15 minutes the site asks SSLCommerz about each open
+attempt older than 5 minutes. A completed payment is recorded the normal way (verified, then sent to
+the Sheet, which ignores payments it already has), so a late one is confirmed with the usual ✅ email.
+Attempts are forgotten once recorded, after 2 hours with nothing paid, or after 24 hours if still pending.
+It runs inside the site (a lock in the database lets one server process run it at a time) and shows in
+the logs as "Payment safety net". On a host that sleeps, set `PAYMENT_SAFETY_NET=off` and have its
+scheduler run `flask --app kitbaaz sweep-payments` every 15 minutes instead.
 
 ### Bangla QR
 
-Switched off for now at Shakil's request: `banglaQr` in `src/data/site.ts` is `false`, so customers are not offered it and
-the admin page has no field for it. To bring it back, set it to `true`, deploy, and fill in the QR text at /admin > সেটিংস.
+Switched off for now at Shakil's request: `banglaQr` in `kitbaaz/site.py` is `False`, so customers are not offered
+it and the admin page has no field for it. To bring it back, set it to `True`, deploy, and fill in the QR text at
+/admin > সেটিংস.
 
 ### Policy pages
 
 `/about/`, `/terms/`, `/refund/` and `/privacy/` (Bangla). Payment gateways and customers expect
-them. The refund numbers, business address and trade licence are in `src/data/policy.ts`. Until
-Shakil confirms the wording, `policy.confirmed` is `false`: the pages show a "draft" notice, are
-kept out of Google, and are not linked from the footer. Set it to `true` and deploy once he agrees.
+them. The refund numbers, business address and trade licence are in `POLICY` in `kitbaaz/site.py`. Until
+Shakil confirms the wording, `confirmed` is `False`: the pages show a "draft" notice, are
+kept out of Google, and are not linked from the footer. Set it to `True` and deploy once he agrees.
+
+The privacy page still says the site runs on Cloudflare's servers (`kitbaaz/templates/policy/privacy.html`):
+change it when the new host is chosen.
 
 ## Rules
 

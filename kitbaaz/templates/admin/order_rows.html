@@ -1,0 +1,21 @@
+{# A list of orders on the admin pages. Needs `orders`. #}
+<ul class="rows">
+  {% for o in orders %}
+    <li>
+      <a href="/admin/orders/{{ o.id }}/">
+        <strong>{{ o.customer }}</strong>
+        <span class="rows__side">
+          <span class="badge" data-status="{{ o.status }}">{{ status_label(o.status) }}</span>
+        </span>
+        <span class="muted">
+          {{ o.kit }} × {{ o.quantity|bn }} · <span class="nowrap">{{ o.price|tk }}</span>
+        </span>
+        <span class="muted rows__side">{{ (o.days|bn ~ ' দিন') if o.days else 'আজ' }}</span>
+        <span class="muted">
+          {{ o.id }} · {{ date_short(o.date) }}
+          {% if o.source == 'website-test' %}<span class="badge badge--test">টেস্ট</span>{% endif %}
+        </span>
+      </a>
+    </li>
+  {% endfor %}
+</ul>

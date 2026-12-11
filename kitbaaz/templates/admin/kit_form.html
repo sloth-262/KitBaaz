@@ -1,0 +1,144 @@
+{# The form to add or change a kit on the admin page. Photos are shrunk in the
+   browser before they are sent (static/js/kit-form.js, kitbaaz/photos.py).
+   Needs kit (None = a new kit), value(key), errors, limits, series_list, kinds,
+   lists and more_photos_max. #}
+<form method="post" enctype="multipart/form-data">
+  {# Stays the one first shown, even after a refused save: see update_kit. #}
+  {% if kit %}<input type="hidden" name="version" value="{{ value('version') }}" />{% endif %}
+
+  <section class="card">
+    <div class="field">
+      <label for="k-active">ওয়েবসাইটে</label>
+      <select id="k-active" name="active">
+        <option value="yes"{% if value('active') != 'no' %} selected{% endif %}>দেখাবে</option>
+        <option value="no"{% if value('active') == 'no' %} selected{% endif %}>লুকানো (গ্রাহকেরা দেখবেন না)</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>ছবি</h2>
+    <img
+      id="photo-preview"
+      class="photo"
+      {% if kit and kit.photo %}src="/photos/{{ kit.photo }}-s.jpg"{% endif %}
+      alt="কিটের ছবি"
+      width="720"
+      height="480"
+      {% if not (kit and kit.photo) %}hidden{% endif %}
+    />
+    <div class="field">
+      <label for="photo-pick">{{ 'নতুন ছবি দিন' if kit and kit.photo else 'ছবি বেছে নিন' }}</label>
+      {# No name, so the original is never sent: the two small copies below are. #}
+      <input id="photo-pick" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-state photo-hint" />
+      <input id="photo-large" name="photo" type="file" hidden />
+      <input id="photo-small" name="photoSmall" type="file" hidden />
+      <p id="photo-state" class="photo-state" role="status"></p>
+      {% if errors.photo %}<p class="field__error">{{ errors.photo }}</p>{% endif %}
+      <p id="photo-hint" class="field__hint">
+        নিজের তোলা ছবি, অথবা যেটি ব্যবহারের লিখিত অনুমতি আছে শুধু সেটি দিন। আড়াআড়ি (landscape) ছবি সবচেয়ে ভালো দেখায়।
+      </p>
+      <noscript><p class="field__error">ছবি দিতে ব্রাউজারে JavaScript চালু থাকতে হবে।</p></noscript>
+    </div>
+    {% if kit and kit.photo %}
+      <label class="check">
+        <input type="checkbox" name="removePhoto" value="yes" /> এই ছবিটি সরিয়ে দিন
+      </label>
+    {% endif %}
+
+    <h3>আরও ছবি</h3>
+    {% if kit and kit.morePhotos %}
+      <div class="more">
+        {% for photo_id in kit.morePhotos %}
+          <label class="check more__item">
+            <img src="/photos/{{ photo_id }}-s.jpg" alt="ছবি {{ (loop.index + 1)|bn }}" width="150" height="100" loading="lazy" />
+            <span><input type="checkbox" name="removeMore" value="{{ photo_id }}" /> সরিয়ে দিন</span>
+          </label>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <div class="field">
+      <label for="more-pick">আরও ছবি যোগ করুন</label>
+      <input id="more-pick" type="file" accept="image/jpeg,image/png,image/webp" multiple data-max="{{ more_photos_max }}" data-many="সর্বোচ্চ {{ more_photos_max|bn }}টি ছবি রাখা যায়। কম করে বেছে নিন।" aria-describedby="more-state more-hint" />
+      <input id="more-large" name="more" type="file" multiple hidden />
+      <input id="more-small" name="moreSmall" type="file" multiple hidden />
+      <div id="more-preview" class="more"></div>
+      <p id="more-state" class="photo-state" role="status"></p>
+      {% if errors.morePhotos %}<p class="field__error">{{ errors.morePhotos }}</p>{% endif %}
+      <p id="more-hint" class="field__hint">
+        কিটের পাতায় প্রধান ছবির পরে দেখাবে। একসাথে কয়েকটি বেছে নেওয়া যায়, সর্বোচ্চ {{ more_photos_max|bn }}টি।
+      </p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>নাম ও ধরন</h2>
+    {% if not kit %}
+      <div class="field">
+        <label for="k-code">মডেল কোড</label>
+        <input id="k-code" name="code" type="text" value="{{ value('code') }}" required maxlength="12" autocomplete="off" autocapitalize="characters"{% if errors.code %} aria-invalid="true"{% endif %} />
+        <p class="field__hint">ACEBOTT-এর কোড, যেমন QE001। পরে বদলানো যাবে না।</p>
+        {% if errors.code %}<p class="field__error">{{ errors.code }}</p>{% endif %}
+      </div>
+    {% endif %}
+    <div class="field">
+      <label for="k-nameBn">বাংলা নাম</label>
+      <input id="k-nameBn" name="nameBn" type="text" value="{{ value('nameBn') }}" required maxlength="{{ limits.nameBn }}"{% if errors.nameBn %} aria-invalid="true"{% endif %} />
+      {% if errors.nameBn %}<p class="field__error">{{ errors.nameBn }}</p>{% endif %}
+    </div>
+    <div class="field">
+      <label for="k-name">ইংরেজি নাম</label>
+      <input id="k-name" name="name" type="text" value="{{ value('name') }}" required maxlength="{{ limits.name }}"{% if errors.name %} aria-invalid="true"{% endif %} />
+      {% if errors.name %}<p class="field__error">{{ errors.name }}</p>{% endif %}
+    </div>
+    <div class="pair">
+      <div class="field">
+        <label for="k-series">সিরিজ</label>
+        <select id="k-series" name="series">
+          {% for s in series_list %}<option value="{{ s.id }}"{% if s.id == value('series') %} selected{% endif %}>{{ s.nameBn }}</option>{% endfor %}
+        </select>
+        {% if errors.series %}<p class="field__error">{{ errors.series }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="k-kind">ধরন</label>
+        <select id="k-kind" name="kind">
+          {% for k in kinds %}<option value="{{ k.id }}"{% if k.id == value('kind') %} selected{% endif %}>{{ k.nameBn }}</option>{% endfor %}
+        </select>
+        {% if errors.kind %}<p class="field__error">{{ errors.kind }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="k-ageMin">সর্বনিম্ন বয়স</label>
+        <input id="k-ageMin" name="ageMin" type="text" inputmode="numeric" value="{{ value('ageMin') }}" maxlength="2"{% if errors.ageMin %} aria-invalid="true"{% endif %} />
+        <p class="field__hint">জানা না থাকলে খালি রাখুন।</p>
+        {% if errors.ageMin %}<p class="field__error">{{ errors.ageMin }}</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>বিবরণ</h2>
+    <div class="field">
+      <label for="k-summaryBn">সংক্ষেপে</label>
+      <textarea id="k-summaryBn" name="summaryBn" rows="4" required maxlength="{{ limits.summaryBn }}"{% if errors.summaryBn %} aria-invalid="true"{% endif %}>{{ value('summaryBn') }}</textarea>
+      {% if errors.summaryBn %}<p class="field__error">{{ errors.summaryBn }}</p>{% endif %}
+    </div>
+    <div class="field">
+      <label for="k-requiresBn">আরও যা লাগবে (ঐচ্ছিক)</label>
+      <textarea id="k-requiresBn" name="requiresBn" rows="2" maxlength="{{ limits.requiresBn }}"{% if errors.requiresBn %} aria-invalid="true"{% endif %}>{{ value('requiresBn') }}</textarea>
+      <p class="field__hint">এক্সপ্যানশন প্যাক হলে কোন কিট লাগবে, সেটি লিখুন।</p>
+      {% if errors.requiresBn %}<p class="field__error">{{ errors.requiresBn }}</p>{% endif %}
+    </div>
+    {% for l in lists %}
+      <div class="field">
+        <label for="k-{{ l.key }}">{{ l.label }}</label>
+        <textarea id="k-{{ l.key }}" name="{{ l.key }}" rows="{{ l.rows }}"{% if errors[l.key] %} aria-invalid="true"{% endif %}>{{ value(l.key) }}</textarea>
+        <p class="field__hint">{{ l.hint }}</p>
+        {% if errors[l.key] %}<p class="field__error">{{ errors[l.key] }}</p>{% endif %}
+      </div>
+    {% endfor %}
+  </section>
+
+  <div class="savebar">
+    <button class="btn btn--primary btn--block" id="kit-save">{{ 'সেভ করুন' if kit else 'কিট যোগ করুন' }}</button>
+  </div>
+</form>

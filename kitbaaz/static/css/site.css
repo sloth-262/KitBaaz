@@ -1,0 +1,193 @@
+/* Shared parts of the public pages: header, footer, logo, kit pictures,
+   test-price note, policy pages. Page-only styles are in each template. */
+
+/* ---------- Header (templates/partials/header.html) ---------- */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid var(--line);
+}
+.site-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+}
+.site-header__brand {
+  text-decoration: none;
+}
+.site-header nav {
+  display: flex;
+  gap: 14px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.site-header nav a {
+  color: var(--ink);
+  text-decoration: none;
+  padding: 8px 0;
+}
+.site-header nav a:hover {
+  color: var(--brand);
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+  background: var(--ink);
+  color: #e6eeec;
+  padding: 32px 0 40px;
+  font-size: 0.95rem;
+}
+.site-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-bottom: 0.8em;
+}
+.site-footer__links a {
+  color: #e6eeec;
+}
+.site-footer__note {
+  color: #a9bab7;
+  font-size: 0.88rem;
+  margin-bottom: 0.4em;
+}
+.site-footer__admin {
+  display: inline-block;
+  padding: 6px 4px; /* easier to tap on a phone */
+  color: inherit;
+}
+
+/* ---------- Logo (placeholder until KitBaaz has a final logo) ---------- */
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 1.3rem;
+  color: var(--ink);
+  line-height: 1;
+}
+.logo__text span {
+  color: var(--brand);
+}
+
+/* ---------- Placeholder picture, for kits without a photo ---------- */
+.placeholder {
+  position: relative;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #e6f4f3;
+}
+.placeholder svg {
+  width: 100%;
+}
+.placeholder span {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  font-size: 0.8rem;
+  color: var(--brand-dark);
+  background: rgba(255, 255, 255, 0.85);
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+/* ---------- Kit photo ---------- */
+.kit-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
+  background: #fff;
+  border-radius: var(--radius);
+}
+
+/* ---------- Kit gallery (kit page) ---------- */
+.gallery {
+  min-width: 0; /* so the strip scrolls instead of widening the page */
+}
+.gallery__strip {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  border-radius: var(--radius);
+}
+.gallery__strip::-webkit-scrollbar {
+  display: none;
+}
+.gallery__item {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+}
+.gallery__thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.gallery__thumbs button {
+  flex: 1 1 56px; /* five fit next to each other on a phone */
+  max-width: 80px;
+  padding: 2px;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.gallery__thumbs button[aria-current] {
+  border-color: var(--brand);
+}
+.gallery__thumbs img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+/* ---------- Test price note ---------- */
+.test-note {
+  background: #fff8c5;
+  border: 1px dashed #c9a400;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.92rem;
+  margin: 0 0 12px;
+}
+
+/* ---------- Policy pages ---------- */
+.policy {
+  max-width: 760px;
+}
+.policy__draft {
+  background: #fff3e6;
+  border: 1px solid #f5c48f;
+  color: var(--accent-dark);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 600;
+}
+.policy__date {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+.policy__body h2 {
+  font-size: 1.2rem;
+  margin-top: 1.6em;
+}
+.policy__body li {
+  margin-bottom: 0.4em;
+}
+.policy__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}

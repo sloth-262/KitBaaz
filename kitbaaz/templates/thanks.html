@@ -1,0 +1,262 @@
+{% extends 'base.html' %}
+{% import 'partials/macros.html' as ui %}
+{% set page_title = 'ধন্যবাদ' %}
+{% set noindex = true %}
+
+{% block head %}
+<style>
+  .thanks__inner {
+    max-width: 640px;
+    display: grid;
+    gap: 14px;
+  }
+  .thanks__icon {
+    display: flex;
+  }
+  .order-id {
+    display: grid;
+    gap: 2px;
+    background: var(--bg-soft);
+    border-color: var(--brand);
+  }
+  .order-id strong {
+    font-size: 1.5rem;
+    letter-spacing: 0.04em;
+    color: var(--brand-dark);
+    font-family: ui-monospace, 'Segoe UI', sans-serif;
+  }
+  .order-id__kit {
+    color: var(--ink-soft);
+    font-size: 0.95rem;
+  }
+  .step h2 {
+    font-size: 1.15rem;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 0;
+  }
+  .row--big {
+    font-size: 1.15rem;
+    color: var(--brand-dark);
+  }
+  #amounts {
+    margin-bottom: 12px;
+  }
+  .bank {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 14px;
+    margin: 0 0 12px;
+    padding: 12px 14px;
+    background: var(--bg-soft);
+    border-radius: 10px;
+  }
+  .bank dt {
+    color: var(--ink-soft);
+  }
+  .bank dd {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .paynow {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 12px;
+  }
+  .paynow form {
+    margin: 0;
+  }
+  .qr {
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+    margin: 0 0 12px;
+    padding: 16px 14px;
+    background: var(--bg-soft);
+    border-radius: 10px;
+  }
+  .qr__code {
+    width: min(260px, 100%);
+    background: #fff;
+    border-radius: 8px;
+    line-height: 0;
+  }
+  .qr__code svg {
+    width: 100%;
+    height: auto;
+  }
+  .qr__name {
+    margin: 0;
+    font-weight: 600;
+  }
+  .qr__steps {
+    justify-self: stretch;
+    margin: 4px 0 0;
+    padding-left: 1.3em;
+    font-size: 0.92rem;
+  }
+  .muted {
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+  }
+  .thanks__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .claim {
+    border-color: var(--accent);
+  }
+  .claim form {
+    display: grid;
+    gap: 4px;
+  }
+  .claim form .btn {
+    margin-top: 16px;
+  }
+  #trxId {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .claim__done {
+    background: var(--bg-soft);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .claim__later {
+    margin: 14px 0 0;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <section class="section thanks">
+    <div class="container thanks__inner" id="thanks" data-page="{{ page_data }}">
+      <div class="thanks__icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="56" height="56">
+          <circle cx="24" cy="24" r="24" fill="#0b7a75"></circle>
+          <path d="M14 25l7 7 13-15" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+      </div>
+      <h1>ধন্যবাদ! আপনার প্রি-অর্ডার পেয়েছি</h1>
+
+      <div class="card order-id" id="order-box" hidden>
+        <span>অর্ডার নম্বর</span>
+        <strong id="order-id"></strong>
+        <span class="order-id__kit" id="order-kit"></span>
+      </div>
+
+      <div class="card step">
+        <h2>১. {{ advance_pct }}% অগ্রিম পাঠান</h2>
+        {% if test_price %}{{ ui.test_price_note() }}{% endif %}
+        <div id="amounts" hidden>
+          <div class="row"><span>মোট দাম</span><strong id="amt-total"></strong></div>
+          <div class="row row--big"><span>এখন অগ্রিম ({{ advance_pct }}%)</span><strong id="amt-advance"></strong></div>
+          <div class="row"><span>বাকি</span><strong id="amt-balance"></strong></div>
+        </div>
+        <p id="pay-how">
+          অর্ডার নিশ্চিত করতে মোট দামের {{ advance_pct }}% অগ্রিম পাঠাতে হবে। পেমেন্টের নম্বর আমরা ফোন করে জানিয়ে দেব।
+        </p>
+        <dl class="bank" id="bank-details" hidden></dl>
+        <div class="paynow" id="paynow" hidden>
+          <p class="alert" id="pay-state" role="alert" hidden></p>
+          <form method="post" action="/api/pay/start" id="pay-form">
+            <input type="hidden" name="orderId" />
+            <input type="hidden" name="key" />
+            <input type="hidden" name="back" />
+            <button class="btn btn--primary btn--block" type="submit" id="pay-btn">পেমেন্ট করুন</button>
+          </form>
+          <p class="muted" id="pay-note">
+            বিকাশ, নগদ, রকেট, ভিসা / মাস্টারকার্ড বা ইন্টারনেট ব্যাংকিং দিয়ে SSLCommerz-এর নিরাপদ পাতায় পে করবেন।
+            পেমেন্ট হলেই অর্ডার নিশ্চিত হবে আর ট্র্যাকিং আইডি পাবেন।
+          </p>
+        </div>
+        <div class="qr" id="qr-box" hidden>
+          <div class="qr__code" id="qr-code" role="img" aria-label="বাংলা QR কোড"></div>
+          <p class="qr__name" id="qr-name"></p>
+          <a class="btn btn--primary btn--block" id="qr-save" download>QR ছবিটি সেভ করুন</a>
+          <ol class="qr__steps">
+            <li>ছবিটি সেভ করুন (অন্য ফোন বা কম্পিউটার থেকে এই পাতা খুললে সরাসরি স্ক্যান করতে পারেন)।</li>
+            <li>বিকাশ, নগদ, রকেট বা আপনার ব্যাংকের অ্যাপে <strong>QR স্ক্যান</strong> খুলে গ্যালারি থেকে ছবিটি বেছে নিন।</li>
+            <li>টাকার পরিমাণ <strong id="qr-amount"></strong> দেখাবে। না দেখালে পরিমাণটি নিজে লিখে দিন, তারপর পেমেন্ট শেষ করুন।</li>
+          </ol>
+        </div>
+        <p class="muted" id="pay-ref">পেমেন্টের রেফারেন্সে আপনার অর্ডার নম্বরটি লিখুন।</p>
+      </div>
+
+      <div class="card step claim" id="claim" hidden>
+        <h2 id="claim-title">টাকা পাঠিয়েছেন? TrxID দিন</h2>
+        <p class="muted" id="claim-intro">
+          টাকা পাঠানোর পর SMS-এ একটি TrxID (ট্রানজেকশন আইডি) পাবেন। সেটি এখানে দিন, আমরা মিলিয়ে দেখে অর্ডার
+          নিশ্চিত করব।
+        </p>
+
+        <div class="alert" id="claim-alert" role="alert" hidden></div>
+
+        <form id="claim-form" novalidate>
+          <input type="hidden" name="orderId" />
+          <input type="hidden" name="key" />
+          <input type="hidden" name="method" />
+          <div class="hp" aria-hidden="true">
+            <label for="claim-website">Website</label>
+            <input id="claim-website" name="website" type="text" tabindex="-1" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="trxId" id="trxId-label">TrxID</label>
+            <input
+              id="trxId"
+              name="trxId"
+              type="text"
+              autocapitalize="characters"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="যেমন: 9K3L2M1N0P"
+              maxlength="30"
+            />
+            <p class="field__error" id="claim-err-trxId" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="paidFrom" id="paidFrom-label">যে নম্বর থেকে টাকা পাঠিয়েছেন</label>
+            <input id="paidFrom" name="paidFrom" type="tel" inputmode="tel" placeholder="01XXXXXXXXX" maxlength="20" />
+            <p class="field__error" id="claim-err-paidFrom" hidden></p>
+          </div>
+
+          <button type="submit" class="btn btn--primary btn--block" id="claim-submit">TrxID জমা দিন</button>
+        </form>
+
+        <div class="claim__done" id="claim-done" hidden>
+          <p><strong id="claim-done-title">ধন্যবাদ! TrxID পেয়েছি।</strong></p>
+          <p>আমরা মিলিয়ে দেখে আপনাকে ফোন বা মেসেজে জানাব। ভুল হলে আবার দিতে পারবেন।</p>
+          <button type="button" class="btn btn--outline" id="claim-again">আবার দিন</button>
+        </div>
+
+        <p class="muted claim__later">এখন টাকা না পাঠালে এই পাতার লিংকটি সেভ করে রাখুন, পরে এসে TrxID দিতে পারবেন।</p>
+      </div>
+
+      <div class="card step">
+        <h2>২. আমরা ফোন করে নিশ্চিত করব</h2>
+        <p>
+          অগ্রিম পাওয়ার পর আমরা আপনার নম্বরে ফোন বা মেসেজ করে অর্ডার নিশ্চিত করব, সাথে একটি
+          <strong>ট্র্যাকিং আইডি</strong> পাঠাব। সেটি দিয়ে <a href="/track/">ট্র্যাকিং পাতায়</a> দেখতে পারবেন অর্ডারটি এখন কোথায়।
+        </p>
+      </div>
+
+      <div class="card step">
+        <h2>৩. {{ days }} দিনের মধ্যে ডেলিভারি</h2>
+        <p>অগ্রিম পাওয়ার পর {{ days }} দিনের মধ্যে কিট আপনার ঠিকানায় পৌঁছে যাবে। প্রতিটি ধাপে আপনাকে জানানো হবে।</p>
+      </div>
+
+      <div class="thanks__actions">
+        {% if wa %}<a class="btn btn--outline" href="{{ wa }}" id="wa-link">WhatsApp-এ যোগাযোগ</a>{% endif %}
+        <a class="btn btn--primary" href="/">হোম পেজে ফিরে যান</a>
+      </div>
+    </div>
+  </section>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="{{ asset('js/thanks.js') }}"></script>{% endblock %}

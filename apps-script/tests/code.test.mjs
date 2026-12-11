@@ -493,7 +493,7 @@ const QR_BODY =
   '52045999530305058' + '02BD' + '5912KITBAAZ SHOP' + '6005DHAKA' + '62060702T1' + '6304';
 
 test('Bangla QR: the Sheet and the website compute the same checksum', async () => {
-  const { crc16, parseBanglaQr, qrForPayment } = await import('../../src/lib/bangla-qr.ts');
+  const { crc16, parseBanglaQr, qrForPayment } = await import('../../kitbaaz/static/js/bangla-qr.js');
   const env = setUp();
   assert.equal(crc16('123456789'), '29B1'); // CRC-16/CCITT-FALSE check value
   assert.equal(env.run(`crc16_(${JSON.stringify(QR_BODY)})`), crc16(QR_BODY));
