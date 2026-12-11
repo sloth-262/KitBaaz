@@ -4,7 +4,7 @@
 //
 //   npm run fake-sheet
 //
-// and in .dev.vars:
+// and in .env:
 //   ORDER_WEBHOOK_URL=http://localhost:8799
 //   ORDER_WEBHOOK_SECRET=fake-sheet-secret
 

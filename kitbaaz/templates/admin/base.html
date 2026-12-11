@@ -1,0 +1,45 @@
+{#- Layout of the admin pages (/admin). Built for a phone first. A page sets
+    page_title and section ('home', 'orders', 'kits' or 'settings'), and fills the
+    blocks head, content and scripts. -#}
+{%- import 'partials/macros.html' as ui -%}
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0b7a75" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="{{ asset('css/fonts.css') }}" />
+    <link rel="stylesheet" href="{{ asset('css/global.css') }}" />
+    <link rel="stylesheet" href="{{ asset('css/site.css') }}" />
+    <link rel="stylesheet" href="{{ asset('css/admin.css') }}" />
+    <title>{{ page_title }} | KitBaaz অ্যাডমিন</title>
+    {% block head %}{% endblock %}
+  </head>
+  <body class="admin">
+    <header class="bar">
+      <div class="container bar__inner">
+        <a href="/admin/" class="bar__brand" aria-label="অ্যাডমিন হোম">{{ ui.logo() }}</a>
+        {% if admin %}
+          <form method="post" action="/admin/auth/logout">
+            <button class="link" title="{{ admin.email }}">লগ আউট</button>
+          </form>
+        {% endif %}
+      </div>
+      {% if admin %}
+        <nav class="container tabs" aria-label="অ্যাডমিন মেনু">
+          <a href="/admin/"{% if section == 'home' %} aria-current="page"{% endif %}>আজকের কাজ</a>
+          <a href="/admin/orders/"{% if section == 'orders' %} aria-current="page"{% endif %}>অর্ডার</a>
+          <a href="/admin/kits/"{% if section == 'kits' %} aria-current="page"{% endif %}>কিট</a>
+          <a href="/admin/settings/"{% if section == 'settings' %} aria-current="page"{% endif %}>সেটিংস</a>
+        </nav>
+      {% endif %}
+    </header>
+    <main class="container page">
+      {% block content %}{% endblock %}
+    </main>
+    <script type="module" src="{{ asset('js/admin.js') }}"></script>
+    {% block scripts %}{% endblock %}
+  </body>
+</html>

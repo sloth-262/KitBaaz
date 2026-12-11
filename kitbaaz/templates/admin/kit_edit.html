@@ -1,0 +1,34 @@
+{% extends 'admin/base.html' %}
+{% set page_title = kit.nameBn if kit else 'কিট' %}
+
+{% block content %}
+  <p><a href="/admin/kits/">← সব কিট</a></p>
+  {% if failed %}<p class="alert" role="alert">কিটের তথ্য আনা যায়নি। একটু পরে পাতাটি রিফ্রেশ করুন।</p>{% endif %}
+  {% if not kit and not failed %}<p class="alert">এই কোডের কোনো কিট নেই।</p>{% endif %}
+  {% if kit %}
+    <h1>{{ kit.nameBn }}</h1>
+    <p>
+      {{ kit.code }} {% if not kit.active %}<span class="badge" data-status="Cancelled">লুকানো</span>{% endif %} ·
+      <a href="/kits/{{ kit.slug }}/?preview" target="_blank">কেমন দেখাচ্ছে দেখুন</a>
+    </p>
+    {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+    {% if done %}<p class="notice" role="status">সেভ হয়েছে। কয়েক মিনিটের মধ্যে ওয়েবসাইটে দেখা যাবে।</p>{% endif %}
+    {% include 'admin/kit_form.html' %}
+    {% if not kit.active %}
+      <details class="card">
+        <summary>কিটটি মুছে ফেলুন</summary>
+        <form method="post">
+          <p class="muted">
+            মুছে ফেললে লেখা আর ছবি ফেরত আনা যাবে না। আগের অর্ডারগুলো ঠিক থাকবে। শুধু না দেখাতে চাইলে লুকিয়ে রাখাই যথেষ্ট।
+          </p>
+          <input type="hidden" name="version" value="{{ kit.version }}" />
+          <input type="hidden" name="do" value="delete" />
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required /> {{ kit.code }} মুছে ফেলতে চাই</label>
+          <div class="actions"><button class="btn btn--outline">মুছে ফেলুন</button></div>
+        </form>
+      </details>
+    {% endif %}
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}{% if kit %}<script type="module" src="{{ asset('js/kit-form.js') }}"></script>{% endif %}{% endblock %}

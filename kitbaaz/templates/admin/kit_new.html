@@ -1,0 +1,12 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'নতুন কিট' %}
+
+{% block content %}
+  <p><a href="/admin/kits/">← সব কিট</a></p>
+  <h1>নতুন কিট</h1>
+  <p class="muted">যোগ করার পর পরের পাতায় দাম লিখবেন।</p>
+  {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+  {% include 'admin/kit_form.html' %}
+{% endblock %}
+
+{% block scripts %}<script type="module" src="{{ asset('js/kit-form.js') }}"></script>{% endblock %}

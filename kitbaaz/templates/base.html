@@ -1,0 +1,60 @@
+{#- Layout of the public pages. A page sets, at its top: page_title, page_description,
+    page_image (address of the picture shown when the page is shared on Facebook or
+    WhatsApp) and noindex (keep the page out of Google); and fills the blocks head,
+    content and scripts. -#}
+{%- import 'partials/macros.html' as ui -%}
+{%- set full_title = (page_title ~ ' | ' ~ SITE.name) if page_title else (SITE.name ~ ' | ' ~ SITE.tagline) -%}
+{%- set description = page_description or (SITE.name ~ ': ' ~ SITE.tagline ~ '। শেখার জন্য রোবট ও STEM কিট, এখন বাংলাদেশে প্রি-অর্ডারে।') -%}
+{%- set image = page_image -%}
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="{{ description }}" />
+    <meta name="theme-color" content="#0b7a75" />
+    {% if noindex %}<meta name="robots" content="noindex" />{% endif %}
+    <meta property="og:title" content="{{ full_title }}" />
+    <meta property="og:description" content="{{ description }}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="bn_BD" />
+    {% if image %}<meta property="og:image" content="{{ request.host_url.rstrip('/') ~ image }}" />{% endif %}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="{{ asset('css/fonts.css') }}" />
+    <link rel="stylesheet" href="{{ asset('css/global.css') }}" />
+    <link rel="stylesheet" href="{{ asset('css/site.css') }}" />
+    <title>{{ full_title }}</title>
+    {% block head %}{% endblock %}
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container site-header__inner">
+        <a href="/" class="site-header__brand" aria-label="KitBaaz হোম">{{ ui.logo() }}</a>
+        <nav aria-label="প্রধান মেনু">
+          <a href="/#kits">কিট</a>
+          <a href="/#how">কীভাবে অর্ডার</a>
+          <a href="/track/">ট্র্যাক</a>
+          <a href="/#contact">যোগাযোগ</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="site-footer">
+      <div class="container">
+        <p><strong>{{ SITE.name }}</strong> · {{ SITE.tagline }}</p>
+        {% if POLICY.confirmed %}
+          <nav class="site-footer__links" aria-label="নীতিমালা">
+            {% for p in POLICY_PAGES %}<a href="{{ p.href }}">{{ p.label }}</a>{% endfor %}
+          </nav>
+        {% endif %}
+        {% if footer_no_photos() %}
+          <p class="site-footer__note">ওয়েবসাইটের ছবিগুলো প্রতীকী। আসল কিটের ছবি শীঘ্রই যোগ করা হবে।</p>
+        {% endif %}
+        <p class="site-footer__note">© {{ current_year() }} {{ SITE.name }} · <a class="site-footer__admin" href="/admin/" rel="nofollow">অ্যাডমিন</a></p>
+      </div>
+    </footer>
+    {% block scripts %}{% endblock %}
+  </body>
+</html>

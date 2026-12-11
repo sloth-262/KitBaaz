@@ -1,0 +1,30 @@
+{% extends 'admin/base.html' %}
+{% set page_title = 'অর্ডার' %}
+
+{% block content %}
+  <h1>অর্ডার</h1>
+  <form class="filters" method="get">
+    <input type="search" name="q" value="{{ q }}" placeholder="নাম, ফোন, অর্ডার নম্বর বা TrxID" aria-label="খুঁজুন" />
+    <select name="status" aria-label="স্ট্যাটাস">
+      <option value="">সব স্ট্যাটাস</option>
+      {% for s in statuses %}
+        <option value="{{ s.id }}"{% if s.id == status %} selected{% endif %}>{{ s.label }} ({{ count(s.id)|bn }})</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn--outline">খুঁজুন</button>
+  </form>
+  {% if problem %}
+    <p class="alert" role="alert">{{ problem }}</p>
+  {% else %}
+    <section class="card">
+      <p class="muted">{{ found|length|bn }}টি অর্ডার</p>
+      {% with orders = shown %}{% include 'admin/order_rows.html' %}{% endwith %}
+    </section>
+  {% endif %}
+  {% if pages > 1 %}
+    <nav class="actions" aria-label="পাতা">
+      {% if page > 1 %}<a class="btn btn--outline" href="{{ page_link(page - 1) }}">নতুনগুলো</a>{% endif %}
+      {% if page < pages %}<a class="btn btn--outline" href="{{ page_link(page + 1) }}">আরও পুরোনো</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

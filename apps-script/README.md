@@ -95,23 +95,18 @@ Delete the test row afterwards.
 
 ## 6. Connect the website
 
-**On your computer** (for `npm run dev`): copy `.dev.vars.example` to `.dev.vars` and set
+**On your computer** (for `flask --app kitbaaz run --debug`): copy `.env.example` to `.env` and set
 
 ```
 ORDER_WEBHOOK_URL=https://script.google.com/macros/s/.../exec
 ORDER_WEBHOOK_SECRET=<the secret from step 2>
 ```
 
-Restart `npm run dev`, open http://localhost:4321/order and place an order.
+Restart the site, open http://127.0.0.1:5000/order/ and place an order.
 It should appear in the sheet within a few seconds, with an alert email.
-(Kits without a price use a Tk 4,500 test price, locally and on the live site while `testPrices` is on in `src/data/site.ts`. Those orders show `website-test` in Source.)
+(Kits without a price use a Tk 4,500 test price, locally and on the live site while `testPrices` is on in `kitbaaz/site.py`. Those orders show `website-test` in Source.)
 
-**On Cloudflare** (the live site):
-
-```
-npx wrangler secret put ORDER_WEBHOOK_URL
-npx wrangler secret put ORDER_WEBHOOK_SECRET
-```
+**On the live server**: set the same two values as environment variables (or in the server's `.env`), then restart the site.
 
 ## Changing the script later
 
@@ -134,7 +129,7 @@ sells the first time it reads the Sheet, so you only fill in **Price (Tk)**.
 
 ### Bangla QR
 
-**Switched off for now** (`banglaQr` in `src/data/site.ts`): the website does not offer it, even with the setting filled in.
+**Switched off for now** (`banglaQr` in `kitbaaz/site.py`): the website does not offer it, even with the setting filled in.
 
 With Bangla QR, a customer can pay the advance from **any** bank or mobile banking app (bKash,
 Nagad, Rocket, DBBL, City and others) by scanning one QR. You get a Bangla QR from your bank or from

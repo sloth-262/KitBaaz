@@ -1,0 +1,254 @@
+{% extends 'base.html' %}
+{% import 'partials/macros.html' as ui %}
+
+{% block head %}
+<style>
+  .hero {
+    background: linear-gradient(180deg, var(--bg-soft), var(--bg));
+    padding: 32px 0 40px;
+  }
+  .hero__inner {
+    display: grid;
+    gap: 24px;
+    align-items: center;
+  }
+  @media (min-width: 720px) {
+    .hero__inner {
+      grid-template-columns: 1.1fr 1fr;
+    }
+    .hero {
+      padding: 64px 0;
+    }
+  }
+  .hero__eyebrow {
+    display: inline-block;
+    background: #fff3e6;
+    color: var(--accent-dark);
+    font-weight: 600;
+    font-size: 0.9rem;
+    padding: 2px 12px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+  }
+  .hero__lead {
+    color: var(--ink-soft);
+    font-size: 1.05rem;
+  }
+  .hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .series-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+  }
+  .series-nav a {
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--brand-dark);
+    font-size: 0.92rem;
+    text-decoration: none;
+  }
+  .series {
+    padding-top: 28px;
+    scroll-margin-top: 16px;
+  }
+  .series__title {
+    font-size: 1.3rem;
+    margin-bottom: 0.2em;
+  }
+  .series__lead {
+    color: var(--ink-soft);
+    margin-bottom: 14px;
+  }
+  .kit {
+    display: flex;
+    flex-direction: column;
+  }
+  .kit h4 {
+    margin: 14px 0 4px;
+    font-size: 1.1rem;
+  }
+  .kit .btn {
+    margin-top: auto;
+  }
+  .kit__tag {
+    align-self: flex-start;
+    margin: 12px 0 0;
+    padding: 1px 10px;
+    border-radius: 999px;
+    background: #fff3e6;
+    color: var(--accent-dark);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .kit__meta {
+    color: var(--ink-soft);
+    font-size: 0.9rem;
+    margin-bottom: 0.5em;
+  }
+  .kit__price {
+    font-weight: 700;
+    font-size: 1.15rem;
+    color: var(--brand-dark);
+  }
+  .steps {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .steps__num {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .contact {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .contact li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+  }
+  .contact span {
+    color: var(--ink-soft);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <div class="container hero__inner">
+      <div>
+        <p class="hero__eyebrow">{{ 'এখন প্রি-অর্ডার চলছে' if shop.preorderOpen else 'প্রি-অর্ডার এখন বন্ধ' }}</p>
+        <h1>খেলতে খেলতে শিখুন রোবোটিক্স আর কোডিং</h1>
+        <p class="hero__lead">
+          KitBaaz নিয়ে এসেছে সবার জন্য ACEBOTT STEM ও রোবোটিক্স কিট। নিজের হাতে বানিয়ে শেখা,
+          বয়স {{ 8|bn }}+ থেকে।
+        </p>
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="#kits">কিট দেখুন</a>
+          {% if wa %}<a class="btn btn--outline" href="{{ wa }}">WhatsApp-এ কথা বলুন</a>{% endif %}
+        </div>
+      </div>
+      {{ ui.placeholder('প্রতীকী ছবি') }}
+    </div>
+  </section>
+
+  <section class="section" id="kits">
+    <div class="container">
+      <h2>আমাদের কিট</h2>
+      <p class="section-lead">
+        সব কিট প্রি-অর্ডারে আনা হয়। ডেলিভারি {{ days }} দিনের মধ্যে। মোট {{ kits|length|bn }}টি কিট ও
+        এক্সপ্যানশন প্যাক।
+      </p>
+      <nav class="series-nav" aria-label="কিটের সিরিজ">
+        {% for g in groups %}<a href="#{{ g.id }}">{{ g.nameBn }}</a>{% endfor %}
+      </nav>
+
+      {% for g in groups %}
+        <div class="series" id="{{ g.id }}">
+          <h3 class="series__title">{{ g.nameBn }}</h3>
+          <p class="series__lead">{{ g.leadBn }}</p>
+          <div class="grid grid--3">
+            {% for kit in g.kits %}
+              {% set orderable = with_price(kit, prices) %}
+              <article class="card kit">
+                {{ ui.kit_image(kit) }}
+                {% if kit.kind != 'kit' %}
+                  <p class="kit__tag">{{ 'এক্সপ্যানশন প্যাক' if kit.kind == 'expansion' else 'অ্যাকসেসরি' }}</p>
+                {% endif %}
+                <h4>{{ kit.nameBn }}</h4>
+                <p class="kit__meta">
+                  {{ kit.code }}{% if kit.ageMin is not none %} · বয়স {{ kit.ageMin|bn }}+{% endif %}
+                </p>
+                <p>{{ kit.summaryBn }}</p>
+                <p class="kit__price">
+                  {%- if orderable -%}
+                    {{ orderable.price|tk }}{% if orderable.testPrice %} (পরীক্ষামূলক দাম){% endif %}
+                  {%- else -%}
+                    দাম শীঘ্রই জানানো হবে
+                  {%- endif -%}
+                </p>
+                <a class="btn btn--primary" href="/kits/{{ kit.slug }}/">বিস্তারিত দেখুন</a>
+              </article>
+            {% endfor %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="section section--soft" id="how">
+    <div class="container">
+      <h2>কীভাবে প্রি-অর্ডার করবেন</h2>
+      <ol class="grid grid--3 steps">
+        {% for step in steps %}
+          <li class="card">
+            <span class="steps__num">{{ loop.index|bn }}</span>
+            <h3>{{ step.title }}</h3>
+            <p>{{ step.text }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>কেন KitBaaz</h2>
+      <div class="grid grid--3">
+        {% for t in trust %}
+          <div class="card">
+            <h3>{{ t.title }}</h3>
+            <p>{{ t.text }}</p>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--soft" id="contact">
+    <div class="container">
+      <h2>যোগাযোগ</h2>
+      <p class="section-lead">যেকোনো প্রশ্নে আমাদের সাথে কথা বলুন।</p>
+      <ul class="contact">
+        <li>
+          <strong>ফোন</strong>
+          {% if shop.phone %}<a href="tel:{{ shop.phone }}">{{ shop.phone|bn }}</a>{% else %}<span>শীঘ্রই</span>{% endif %}
+        </li>
+        <li>
+          <strong>WhatsApp</strong>
+          {% if wa %}<a href="{{ wa }}">মেসেজ পাঠান</a>{% else %}<span>শীঘ্রই</span>{% endif %}
+        </li>
+        <li>
+          <strong>Messenger</strong>
+          {% if messenger %}<a href="{{ messenger }}">মেসেজ পাঠান</a>{% else %}<span>শীঘ্রই</span>{% endif %}
+        </li>
+        <li>
+          <strong>ইমেইল</strong>
+          {% if shop.email %}<a href="mailto:{{ shop.email }}">{{ shop.email }}</a>{% else %}<span>শীঘ্রই</span>{% endif %}
+        </li>
+      </ul>
+    </div>
+  </section>
+{% endblock %}

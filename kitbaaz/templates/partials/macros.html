@@ -1,0 +1,86 @@
+{# Small parts used on several pages. #}
+
+{# Placeholder text logo until KitBaaz has a final logo. #}
+{% macro logo() -%}
+<span class="logo">
+  <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+    <rect x="3" y="7" width="26" height="20" rx="6" fill="#0b7a75"></rect>
+    <circle cx="11.5" cy="17" r="3" fill="#fff"></circle>
+    <circle cx="20.5" cy="17" r="3" fill="#fff"></circle>
+    <rect x="14.5" y="1.5" width="3" height="6" rx="1.5" fill="#f28c28"></rect>
+  </svg>
+  <span class="logo__text">Kit<span>Baaz</span></span>
+</span>
+{%- endmacro %}
+
+{# Stand-in illustration, for kits that have no photo yet. #}
+{% macro placeholder(label='ছবি শীঘ্রই') -%}
+<div class="placeholder" role="img" aria-label="{{ label }}">
+  <svg viewBox="0 0 240 160" aria-hidden="true">
+    <rect width="240" height="160" fill="#e6f4f3"></rect>
+    <rect x="70" y="44" width="100" height="72" rx="16" fill="#0b7a75"></rect>
+    <circle cx="100" cy="80" r="11" fill="#fff"></circle>
+    <circle cx="140" cy="80" r="11" fill="#fff"></circle>
+    <rect x="114" y="22" width="12" height="24" rx="6" fill="#f28c28"></rect>
+    <rect x="52" y="66" width="18" height="28" rx="6" fill="#075b57"></rect>
+    <rect x="170" y="66" width="18" height="28" rx="6" fill="#075b57"></rect>
+  </svg>
+  <span>{{ label }}</span>
+</div>
+{%- endmacro %}
+
+{# A kit's photo, or the placeholder until one is added on the admin page. Every
+   photo has two sizes (kitbaaz/photos.py). Cards always use the small one, so the
+   home page stays light on mobile data; the kit page uses the one that fits.
+   full: True on the kit page. eager: True for the main photo at the top of a page. #}
+{% macro kit_image(kit, photo=none, alt=none, full=false, eager=false) -%}
+{%- set photo = photo or kit.photo -%}
+{%- if photo -%}
+<img
+  class="kit-image"
+  src="/photos/{{ photo }}-s.jpg"
+  {% if full %}srcset="/photos/{{ photo }}-s.jpg 720w, /photos/{{ photo }}.jpg 1200w"
+  sizes="(min-width: 1080px) 520px, (min-width: 720px) 50vw, 92vw"{% endif %}
+  alt="{{ alt or kit.nameBn }}"
+  width="1200"
+  height="800"
+  loading="{{ 'eager' if eager else 'lazy' }}"
+  decoding="async"
+/>
+{%- else -%}
+{{ placeholder('প্রতীকী ছবি' if full else 'ছবি শীঘ্রই') }}
+{%- endif -%}
+{%- endmacro %}
+
+{# All photos of a kit, on its page: swipe, or choose one of the small ones below
+   (static/js/gallery.js). A photo opens in full when tapped, because some of them
+   are lists of parts with small text. #}
+{% macro kit_gallery(kit) -%}
+{%- set photos = ([kit.photo] + kit.morePhotos) if kit.photo else [] -%}
+{%- if photos|length < 2 -%}
+{{ kit_image(kit, full=true, eager=true) }}
+{%- else -%}
+<div class="gallery" data-gallery>
+  <div class="gallery__strip" tabindex="0" role="region" aria-label="{{ kit.nameBn }}: ছবি">
+    {%- for photo in photos %}
+    <a class="gallery__item" href="/photos/{{ photo }}.jpg">{{ kit_image(kit, photo=photo, alt=kit.nameBn ~ ', ছবি ' ~ (loop.index|bn) ~ ': বড় করে দেখুন', full=true, eager=loop.first) }}</a>
+    {%- endfor %}
+  </div>
+  <div class="gallery__thumbs">
+    {%- for photo in photos %}
+    <button type="button" aria-label="ছবি {{ loop.index|bn }}"{% if loop.first %} aria-current="true"{% endif %}>
+      <img src="/photos/{{ photo }}-s.jpg" alt="" width="72" height="48" loading="lazy" decoding="async" />
+    </button>
+    {%- endfor %}
+  </div>
+</div>
+{%- endif -%}
+{%- endmacro %}
+
+{# Shown wherever a kit uses the test price (SITE.testPrices in kitbaaz/site.py). #}
+{% macro test_price_note() -%}
+<p class="test-note" role="note">
+  <strong>পরীক্ষামূলক দাম:</strong> আসল দাম এখনো ঘোষণা হয়নি। {{ TEST_PRICE|tk }} শুধু ওয়েবসাইট পরীক্ষার
+  জন্য। দয়া করে এখন কোনো টাকা পাঠাবেন না।
+</p>
+{%- endmacro %}
