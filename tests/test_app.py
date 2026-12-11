@@ -313,3 +313,17 @@ def test_admin_refuses_a_photo_that_is_not_a_jpeg(client):
     )
     assert r.status_code == 200
     assert 'ছবিটি নেওয়া যায়নি' in r.get_data(as_text=True)
+
+
+def test_health_check(client):
+    r = client.get('/healthz')
+    assert r.status_code == 200 and r.data == b'ok'
+
+
+def test_live_kits_replace_the_first_ones(app):
+    from kitbaaz.kits import read_kits
+
+    with app.app_context():
+        kits = read_kits()
+    assert len(kits) == 43
+    assert all(k['photo'] for k in kits)
